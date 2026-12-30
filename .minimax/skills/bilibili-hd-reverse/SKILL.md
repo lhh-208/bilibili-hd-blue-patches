@@ -12,6 +12,12 @@ description: |
 
 - **工作区根目录**：运行补丁的工作区，内含 `tools/`（apktool jar、keystore）与 `work/`。默认取 skill 所在 `<ws>/.minimax/skills/bilibili-hd-reverse/` 的上四层；skill 放在别处时用 `WORKSPACE=<dir>` 指定；仍有歧义再问用户。
 - **原版 APK**：`iBiliPlayer-bili.apk`，包名 `tv.danmaku.bilibilihd`，versionName 2.0.1 / versionCode 2001100。基准文件：128,166,430 字节，MD5 `62d4004381583d5c188b5bd354956132`。MD5 对不上时脚本会打印警告；此时先停下来向用户确认拿到的是基准包——补丁脚本对原始内容做精确匹配，非基准包会中途失败，不要硬跑。
+  - **用户未提供原版 APK 时**：可用官方源地址下载（仅记录在 skill 内部，不外贴到公开 README）：`https://dl.hdslb.com/mobile/latest/android_hd/iBiliPlayer-bili.apk?t=20261230`。注意该 CDN 会拒绝裸 `curl`/HEAD 请求（返回 403），**必须带浏览器 User-Agent 做 GET**，下载后先核对 MD5：
+    ```bash
+    curl -fL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36" -o "$HOME/Downloads/iBiliPlayer-bili.apk" "https://dl.hdslb.com/mobile/latest/android_hd/iBiliPlayer-bili.apk?t=20261230"
+    md5 -q "$HOME/Downloads/iBiliPlayer-bili.apk"   # Linux 用 md5sum；须等于 62d4004381583d5c188b5bd354956132
+    ```
+    2026-12-30 实测该地址完整下载为 128,166,430 字节、MD5 `62d4004381583d5c188b5bd354956132`（与基准完全一致）。`latest` 路径未来若更新，MD5 校验会拦住非基准包。
 - **工具链**（不替用户安装）：
   - `tools/apktool_3.0.3.jar`（必须 3.0.3；3.x 才能还原 AndResGuard 混淆资源名）
   - JDK 17（`javac`；`build_apk.sh` 优先 `/opt/homebrew/opt/openjdk@17/bin/javac`，否则用 PATH 里的 `javac`）

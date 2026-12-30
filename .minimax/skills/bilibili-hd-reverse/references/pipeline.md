@@ -13,7 +13,18 @@
 | android.jar | `~/Library/Android/sdk/platforms/android-36/android.jar`，回退 `android-35` | 编译与 `d8 --lib` 用 |
 | Python 3 | `python3`（标准库） | `recolor*.py`、`apply_*.py`、`patch_*.py` |
 | Pillow 解释器 | `PILLOW_PYTHON=/usr/bin/python3`（macOS 自带 Pillow；一键脚本会自动探测） | 只有 `recolor_png_hue.py` 需要 |
-| 源 APK | 默认 `~/Downloads/iBiliPlayer-bili.apk` 或首个参数 | 128,166,430 字节，MD5 `62d4004381583d5c188b5bd354956132`，只读 |
+| 源 APK | 默认 `~/Downloads/iBiliPlayer-bili.apk` 或首个参数 | 128,166,430 字节，MD5 `62d4004381583d5c188b5bd354956132`，只读；缺失时可从下方官方源下载 |
+
+**官方源 APK 下载（自动获取基准包）**：官方链接为 `https://dl.hdslb.com/mobile/latest/android_hd/iBiliPlayer-bili.apk?t=20261230`。**不要直接裸跑 `curl`**——该 CDN（Tengine）默认拦截 curl UA / HEAD 请求返回 `403 Forbidden`；带浏览器 User-Agent 即可正常下载（已实测返回完整文件且 MD5 等于基准）：
+
+```bash
+curl -fL -A "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36" \
+  -o "$HOME/Downloads/iBiliPlayer-bili.apk" \
+  "https://dl.hdslb.com/mobile/latest/android_hd/iBiliPlayer-bili.apk?t=20261230"
+# 校验：macOS `md5 -q ...`，Linux `md5sum ...`，应输出 62d4004381583d5c188b5bd354956132（128,166,430 字节）
+```
+
+下载后务必核对 MD5 再跑 `reproduce_all.sh`；`latest` 链接若日后指向新版本导致 MD5 不符，停下请用户提供 2.0.1 基准包。
 
 目录布局：
 

@@ -1,0 +1,128 @@
+# 改动全集（v1–v9）
+
+各轮改动内容与脚本对照（最后一列为原始内部归档章节编号，本仓库未附带归档文件；产物每次构建 MD5 都会变化）：
+
+| 轮次 | 内部构建 MD5（仅历史参考） | 内容 | 脚本 / 主要文件 | 原归档记录 |
+|---|---|---|---|---|
+| v1（+胶囊/UI 迭代） | 见下 | 粉→蓝全局改色、libbili 防退出、胶囊悬浮导航、ui2（问题 1/2/4/6 + 历史 Tab）、ui3（问题 3/5） | `recolor*.py`、`patch_libbili.py`、`apply_capsule_nav.py`、`patch_tabhost_clear_bg.py`、`patch_mine_icon_tint.py`、`apply_ui2_fixes.py`、`apply_ui3_fixes.py`、`scripts/java/*.java` | §2–§3、§8–§10 |
+| v2 | `4e7abe3d9f5901e67b5f84fef6ac03aa` | 播放页竖屏简介+评论同屏、关注/客服闪烁三因修复、动态页竖屏留白/滚动条、旋转不刷新、解除强制横屏（后续被 ui3 承接）、直播横屏「更多直播」手势 | `apply_ui4_fixes.py` + `HDPlayerPortraitHelper.java`、`HDResponsiveUi.java`、`HDLiveRecommendSwipeHelper.java`、`NavCapsuleBlurView.java`、`HDPanelAnimator.java` | §11 |
+| v3 | `c9e5c3e2b3370c94e88544f73bd45f32` | 直播抽屉动画+全屏铺满、竖屏直播隐藏/覆盖唤出、播放页竖屏两列、我的页侧栏手势、胶囊实时高斯模糊 | `apply_ui5_fixes.py` + `HDLiveRecommendSwipeHelper.java`、`HDMineSidebarSwipeHelper.java`、`NavCapsuleBlurView.java` | §12 |
+| v4 | `648beee32b17fdc5547910c2c1318fe2` | 竖屏点全屏真正进横屏全屏、退出回竖屏两列 | `apply_ui6_fixes.py` + `HDPlayerPortraitHelper.java` | §13 |
+| v5 | `b9c5cd045eee5fc3f16dd66cafc4e031` | 直播列表/首页 3 列网格闪退（span 越界） | `apply_ui7_fixes.py` | §14 |
+| v6 | `f02712d74358314c771590593180a91f` | 竖屏转回横屏时简介面板卡半屏 | `HDPlayerPortraitHelper.java`（仅 Java） | §15 |
+| v7 | `00c739252442eb24110d76c13473a160` | 直播首页卡片行内错位、直播全屏画面真正铺满、竖屏点全屏后滑出简介卡片 | `apply_ui8_fixes.py` + `HDPlayerPortraitHelper.java`、`HDLiveRecommendSwipeHelper.java` | §16 |
+| v8 | `d1548f1b2b97023822fed2670e581317` | 追番/影视竖屏卡片宽度按竖屏列数（2/3 列）计算，左右对齐 | `apply_ui3_fixes.py`（重跑 `issue5_card_widths()`，仅 smali） | §17 |
+| v9 | `aa6bb2f3b18d8e44e32e6fabeefda057` | 动态页被压成 310px 窄列（横屏比例残留） | `apply_ui9_fixes.py` + `HDResponsiveUi.java` | §18 |
+
+## v1 基线（改色、防退出、胶囊、ui2、ui3）
+
+### 粉 → 蓝改色（`recolor.py` 等）
+- 规则见 `recolor.py` 文件头：HSL 下仅旋转色相到 198°（B站蓝同族），保持 S/L/A；命中粉色区间或资源名含 `pink/Pi<n>`，显式排除 Material 错误红 `b00020/cf6679`。
+- 覆盖：`res/**/*.xml` 颜色字面量（编译后资源表实际变化 color 444 / string 23 / style 4）、MagicaSakura 主题表（`iw2/a.smali`、`o81/c.smali`，用 `recolor_theme_map.py` + `fix_const16.py`）、Compose 主题（`BiliColorsSourceKt$dayColorsMap$2/$nightColorsMap$2` 等 5 文件）、品牌 PNG（`recolor_png_hue.py` 28 张真彩 + `recolor_png.py` 索引色 `bili_nologin_avatar.png`）。
+- `patch_libbili.py`：`lib/arm64-v8a/libbili.so` 偏移 `0x8da0` 原字节 `ff8300d1fd7b01a9` → `52800000d65f03c0`，让检测重签名的函数恒返回 0（否则首页 5–14 秒后延迟退出）。
+
+### 胶囊悬浮导航 + 「我的」页图标（§8）
+- `apply_capsule_nav.py`：`bili_app_fragment_main_hd.xml` 内容 marginBottom 46dp→0、`bottom_fl` 透明 wrap_content 居中 marginBottom 12dp、TabHost 300×52dp + `@drawable/bili_nav_capsule_bg` + clipToOutline + elevation、隐藏 1px 分割线；插入 `NavCapsuleBlurView`（`@+id/bili_nav_blur`，实时模糊 `@id/content`）；`bili_app_layout_tab_host.xml` 隐藏 tab_background/divider、container minHeight 52dp；列表底部 paddingBottom 80dp + clipToPadding=false；写 `res/drawable/bili_nav_capsule_bg.xml` 与日/夜三色（`#A6FFFFFF/#73FFFFFF/#24000000`，夜 `#B3262830/#80191B21/#33FFFFFF`）。
+- `patch_tabhost_clear_bg.py`：`TabHost.M()` 里仅当 `TabHost.getBackground()!=null`（HD 胶囊布局）时把内部 `container` 的 `Wh0` 白底清成透明，否则白底会盖住胶囊；手机布局保持原样。标记 `bili-capsule-clear-unit-bg`。
+- `patch_mine_icon_tint.py`：`yu2/b.u1(MenuGroup$Item)` 对远程下发的侧栏图标加 `ColorFilter(0xFF66D1FF, SRC_IN)`；本地 `icon==null` 条目跳过。标记 `bili-mine-icon-blue-tint`。
+
+### ui2（`apply_ui2_fixes.py`，问题 1/2/4/6 + 历史 Tab）
+- 问题1 顶部导航：pager 下加 8dp 渐变阴影 View、`bili_tab_bottom_shadow` + `bili_tab_shadow_start`；styles/layout 的 `pstsTabBackground` 改 `@null`；14 个 `*TabStrip*` 点击处理器平滑滚动阈值 `0x3 → 0x64`（点击都走 smooth）。
+- 问题2「我的」页侧栏：重写 `bili_app_fragment_hd_mine.xml` 为左缘浮动卡片（300dp、圆角、elevation）+ 收起/展开按钮；新增 `HdMineSidebarController.smali`（translationX 220ms 收起/展开）与 `HdMineFragment.onViewCreated` 装配；新增 drawable/colors。
+- 问题4 五个 tab 页内边距：`homepage_bottom_navigation_garb_height` 52→80dp；热门/直播/追番/影视/首页各 smali 边距统一到 16dp/24dp 视觉边距（`issue4_extra()` 后续返工）。
+- 问题6 热门页三个入口 → 右侧竖排窄栏（`IndexHotFragment.Kq()`、`HotPageEntranceHelper.i()/h()`、`HotRankCard$HotRankCardHolder`、`bili_app_promo_hot_layout.xml`、`bili_pegasus_list_item_hot_rank.xml`、`bili_hot_entrance_col_width=76dp`），并修 NPE。
+- `issue9_history_tab()`：`DisableScrollViewPager.setSmoothScroll(Z)` 恒写 true，历史记录 Tab 切换有平滑滑动。
+
+### ui3（`apply_ui3_fixes.py`，问题 3/5）
+- 问题3 播放页简介面板手势：新增 `smali_classes9/.../HDIntroPanelSwipeHelper.smali`（`onTouch/setCollapsed`；`resolveLayoutDirection` 重新解析 ConstraintLayout 私有约束字段，这是关键坑）+ `HDUnitedBizDetailsActivity.dispatchTouchEvent` 拦截。
+- 问题5 解除强制横屏 + 竖屏自适应：Manifest `MainActivityV2`/`AuthorSpaceActivity` → `fullUser`，`MainActivityV2` 加 `configChanges=uiMode|orientation|screenSize|screenLayout|smallestScreenSize`；`BaseAppCompatActivity.onCreate` 与 spy mixin 对这两个 Activity 豁免 `setRequestedOrientation(0xb)`；新增 `smali_classes16/.../HDUiOrientationHelper.smali`（`isPortrait/pegasusSpanCount/mineContentPadDp`）与 `res/values-port/dimens.xml`（`bili_home_search_width=120dp`、`bili_mine_sidebar_width=220dp`）；推荐/直播/追番影视网格列数按方向（首页 3/4、直播 3/4、追番影视 6/12 span、热门仍 2）；我的页侧栏宽度与内容让位（竖屏 244dp）。
+- `issue5_card_widths()`：`rf1/c.a1(Z)V` 与 `HomeCardViewModel.V0` 的卡片宽度改用 `cardCols4/6`、`cardGaps4/6`（v8 重新应用）。
+
+## v2（ui4，`apply_ui4_fixes.py` + 新增 Java）
+
+1. **竖屏播放页简介+评论同屏**：`HDPlayerPortraitHelper.java` 把 `coordinator_layout` 压成 16:9 顶部、`content_container` 余高，内部插上下两槽（v3 改左右两列），两页面 View 原位搬迁不重建；隐藏 `tabs/shadow/bottom/underplayer_container`（广告条）；反射 `setUserVisibleHint(true)` 触发评论加载；150ms 节流 `OnGlobalLayoutListener` 守 LP；播放器方向请求统一改写 `FULL_USER`，竖屏下 `HDPanelAnimator` 跳过、`HDIntroPanelSwipeHelper` 不拦截。
+2. **关注/客服闪烁**：`HdThemeObserverWebFragment` 单次加载（关自动首载、`onResume` 用字段 `f` 只加载一次、根视图不透明背景、删过渡动画 `setTransition(0x1001)`）；`NavCapsuleBlurView` 去掉预绘制每帧 invalidate 的 60fps 自绘（改按内容变化重录，v3 又重写为按需 + ticker 的 RenderEffect 实时模糊）；`HDResponsiveUi.withMobileUa` 给 WebView UA 补 `Mobile`。
+3. **动态页竖屏**：左 UP 栏 150dp、左右 24dp、无偏移（`HDResponsiveUi.dynamicPad/Side/LeftGap`）；`dy_list` 滚动条 none。
+4. **旋转不刷新**：Manifest 455 个 `<activity>` 补 `configChanges`；`HDUiOrientationHelper.onConfigChanged` 不再 recreate，改 `HDResponsiveUi.onConfigChanged` 原地重排。
+5. **解除强制横屏**：删 `BaseAppCompatActivity` 与 spy mixin 的两处 `USER_LANDSCAPE`；13 个 `nosensor` Web 容器改 `behind`。
+6. **直播横屏左右滑「更多直播」**：`HDLiveRecommendSwipeHelper.java` + `LiveRoomActivityV3.dispatchTouchEvent`；右半屏（x≥55%）左滑唤出、面板内右滑收起，纵向/点击事件回放给播放器；调试日志受 `log.tag.ui4dbg` 控制默认静默。
+
+已知折中：个别 Activity 未自行实现 `onConfigurationChanged` 重排时旋转会保留旧朝向布局。
+
+## v3（ui5，`apply_ui5_fixes.py` + Java 更新）
+
+1. **横屏直播抽屉动画 + 收起全屏**（`HDLiveRecommendSwipeHelper.java` 重写）：280ms Decelerate 抽屉，仅改 `recommendContainer`/标题的 translationX；收起时容器 MATCH_PARENT 并强制 `player_view_container`/`player_biz_container`/`fl_play_controller` 全宽，对播放器内 `SurfaceView` 做居中裁切（scale≈1.538、ty≈-378，v7 改为向 Chronos JS 下发尺寸）；展开恢复 1664×1532。
+2. **竖屏直播默认隐藏**：默认 `GONE`，隐藏态右半屏左滑覆盖式唤出（不改正片尺寸），面板内右滑收起，280ms 动画。
+3. **播放页竖屏左右两列**：`HDPlayerPortraitHelper.buildSlots` 改 `LinearLayout.HORIZONTAL`，简介/评论各 `0.5` 权重 + 2px 竖向分隔线。
+4. **「我的」页侧栏手势**：`HDMineSidebarSwipeHelper.java` + `MainActivityV2.dispatchTouchEvent` 拦截；收起态热区、展开态右边界、`performClick()` 复用原生动画、`setSystemGestureExclusionRects` 避让系统返回。
+5. **胶囊高斯模糊**（`NavCapsuleBlurView.java` 重写）：每次 `onDraw` 重录 `@id/content`（RECORD_SCALE=0.35）+ `RenderEffect.createBlurEffect(20dp×density×0.35, CLAMP)` 裁 26dp 圆角；`OnGlobalLayout/OnScrollChanged` 失效 + 300ms ticker。代价：空闲约 3fps 重绘。
+
+## v4（ui6，`apply_ui6_fixes.py` + `HDPlayerPortraitHelper.java`）
+
+- 根因：v2 把全屏按钮的 landscape 请求也映射成 `FULL_USER`，且设备门控导致 `requestOrientation` 未被调用，横屏视频在竖屏页点全屏不旋转。
+- 修复：`onPlayerFullscreenClick(View)` 读控件 `DisplayOrientation`——横屏视频且当前竖屏时锁 `SCREEN_ORIENTATION_LANDSCAPE`；`onScreenStateFullscreen(boolean)` 在退出全屏时先切回竖屏、450ms 后恢复 `FULL_USER`；`requestOrientation` 在强制横屏期间映射 `LANDSCAPE`、退出过渡映射 `PORTRAIT`。smali 注入点：`nq1/a.v(d$a)` 前调 `onScreenStateFullscreen`、`GeminiPlayerFullscreenWidget.onClick` 内调 `onPlayerFullscreenClick`；`HDResponsiveUi.applyNow` 改用 Activity 自身 Configuration 判竖屏。竖屏视频仍走原生竖屏全屏。
+
+## v5（ui7，`apply_ui7_fixes.py`）
+
+- 根因：竖屏把 `GridLayoutManager/SafeGridLayoutManager` span 从 4 改 3，但条目请求仍是 4（`Ref$IntRef.element` 未同步）→ `layoutChunk` 抛 `IllegalArgumentException: Item at position N requires 4 spans but GridLayoutManager has only 3 spans`（直播页/首页 3 列滚动闪退）。
+- 修复：`GridLayoutManager.getSpanSize(...)` 三条返回路径把 span 钳到 `mSpanCount`（标记 `hdclamp_getSpanSize`）；超宽条目按整行渲染（竖屏 3/3、横屏 4/4）。
+
+## v6（Java 仅，`HDPlayerPortraitHelper.java`）
+
+- 根因：横屏先收起面板（或动画中途）再进竖屏，`sCoordSnap` 记录了收起态 LP，退出竖屏恢复后 coordinator 保持全宽、`content_container` 卡在右缘只露半张。
+- 修复：新增 `applyExpandedLandscapeLp()`（规范化展开态 LP）与 `abortPanelAnim()`；`enter()` 拍快照前、`exit()` 恢复后都先中止动画并规范化为展开态。行为约定：竖屏转回横屏统一恢复「面板展开贴右」。
+
+## v7（ui8，`apply_ui8_fixes.py` + Java 更新）
+
+1. **直播首页卡片对齐**：`LiveHomeFragment$b` `:cond_10` 分支 top 偏移 `a`(1dp) → `d`(8dp)，修 3 列下每行第一列被误判组内末项的 15px 错位。
+2. **直播全屏真正铺满**（`HDLiveRecommendSwipeHelper.java`）：根因是 Chronos JS 仍按 1664×1532 绘制；新增 `syncChronosVideoArea/publishChronosVideoSize` 经 `LiveRoomPlayerChronosView.getChronosController()` → `h40.e.d()` → `h40.d.m(PlayerSizeInfo)` 下发 2560×1600（展开时下发 1664×1532，竖屏恢复 1664×1532），去掉旧 surface scale 叠乘。
+3. **竖屏点全屏后滑出简介卡片**：`HDIntroPanelSwipeHelper` 的 `expanded` 改由 `HDPlayerPortraitHelper.isPanelExpandedForSwipe(Activity)` 判定（内容在屏内才算展开），收起委托改 `HDPlayerPortraitHelper.onPanelSwipe(Activity,boolean)`；全屏态左滑经 `onBackPressed()` 正常退出全屏并保留横屏，600ms 兜底 `HDPanelAnimator.setCollapsed(false)`。
+
+## v8（`apply_ui3_fixes.py` 的 `issue5_card_widths()`）
+
+- 根因：追番/影视（`BangumiBaseModularFragmentV4`）竖屏 span 已改 6，但 `rf1/c.a1(Z)V` 与 `HomeCardViewModel.V0` 仍按横屏 4/6 列算宽 → 卡片窄、右侧留白。
+- 修复：重新应用 `issue5_card_widths()`（幂等）——宽度改用 `cardCols4/6`、`cardGaps4/6`；竖屏 2 列（gap1）/3 列（gap2），横屏维持 4/6 列原公式。仅 smali，无 Java 改动。
+
+## v9（ui9，`apply_ui9_fixes.py` + `HDResponsiveUi.java`）
+
+- 根因：`DynamicHomeTabFragment.bp(...)` 只在建视图时算一次比例，且 `HDResponsiveUi.dynamicPad/Side/LeftGap` 用 `Resources.getSystem()`（可能滞后）与旧 metrics → 横屏冷启动/后台恢复后创建时永久写入 435/419/855 横屏值，竖屏被压成约 310px。
+- 修复：方向与宽高改从传入 `Context`/视图真实尺寸判定；新增 `HDResponsiveUi.bindDynamic(View,Context)` 注册 `OnLayoutChangeListener`，每次布局后按真实宽高重算 `dy_list` padding、`up_list` 宽度/左边距、`right_line` marginEnd（值相同不触发重排）；`applyDynamic` 优先用 `dy_list` 实际宽高。`apply_ui9_fixes.py` 在 `bp` 开头注入 `invoke-static {p1, p2}, Ltv/danmaku/bilibilihd/ui/HDResponsiveUi;->bindDynamic(Landroid/view/View;Landroid/content/Context;)V`（标记 `HDResponsiveUi;->bindDynamic`）。
+
+## 12 处可见改动 ↔ 轮次 / 验证截图
+
+| # | 改动 | 引入 | 验证要点 |
+|---|---|---|---|
+| 01 | 竖屏简介评论同屏/左右两列 | v2/v3 | 未随仓库附截图，按页面预期表现核对 |
+| 02 | 竖屏点全屏真转横屏、退出回两列、全屏左滑出简介 | v4/v7 | 未随仓库附截图，按页面预期表现核对 |
+| 03 | 横屏简介面板完整贴右（转回横屏不再卡半屏） | v6 | 未随仓库附截图，按页面预期表现核对 |
+| 04 | 直播横屏左右滑「更多直播」+ 竖屏左滑唤出 | v2/v3 | 未随仓库附截图，按页面预期表现核对 |
+| 05 | 直播收起面板后全屏铺满 | v3/v7 | 未随仓库附截图，按页面预期表现核对 |
+| 06 | 直播列表 3 列不闪退 + 卡片对齐 | v5/v7 | 未随仓库附截图，按页面预期表现核对 |
+| 07 | 旋转不刷新（原地重排） | v2 | 未随仓库附截图，按页面预期表现核对 |
+| 08 | 动态页竖屏铺满 + 通讯录竖屏 | v2/v9 | 未随仓库附截图，按页面预期表现核对 |
+| 09 | 我的页侧栏手势（左缘右滑展开、侧栏左滑收起） | v3 | 未随仓库附截图，按页面预期表现核对 |
+| 10 | 追番/影视竖屏卡片对齐 | v8 | 未随仓库附截图，按页面预期表现核对 |
+| 11 | 底部胶囊实时模糊 | v3 | 未随仓库附截图，按页面预期表现核对 |
+| 12 | 关注/客服页面不闪烁 | v2 | 未随仓库附截图，按页面预期表现核对 |
+
+## 复现差异与脚本修正记录（整理 skill 时实测）
+
+- **修正 `apply_ui2_fixes.py` 的 Tab 阈值片段**：`issue1()` 原写死 `const/16 v4, 0x3 → const/16 v4, 0x64`，只对历史工作树成立；全新解码的 `SecondaryPagerSlidingTabStrip$b.smali` 是 `const/4 v4, 0x3`，会 `FAIL 找不到待替换片段`。改为 `const/4 v4, 0x3 → const/16 v4, 0x64` 后，原始树与已补丁树都幂等；产物与归档里该文件一致（MD5 `9a4e4fe90cc2d7a9583a2e0e66680fe1`）。
+- **`reproduce_all.sh` 增强**：Pillow 解释器自动探测；`libbili.so` 已打过补丁时跳过 `patch_libbili.py`（可安全重跑）；markers 由 23 项扩到 26 项，新增 17b `HdMineSidebarController` 的 `mineContentPadDp`、17c `LiveHomeFragment` 的 `isPortrait`、17d `BangumiBaseModularFragmentV4$f` 的 `isPortraitApp`。
+- **全新复现 vs v9 归档**：从原版 APK 从零按序复现可完整跑到签名（26 项 markers 全 ok、v1/v2/v3 true、25 dex、134,756,560 字节）。产物比 v9 归档多恢复 3 处 ui3 改动（`HdMineSidebarController` 让位随方向、`LiveHomeFragment` 竖屏 3 列、`BangumiBaseModularFragmentV4$f` 竖屏偏移）——推断是 12-30 10:36 前后工作树里 `apply_ui2_fixes.py` 的 `base_text()` 重建覆写了这 3 个文件且之后没有重跑 ui3（同分钟 `MainActivityV2`/`LiveRoomActivityV3` 也被改写，确切顺序未留记录，未完全确认）；README §10.2.3/§12/§17 记录的期望行为就是全新复现的版本。其余差异仅颜色追加顺序、空行、`HotPageEntranceHelper` 一处 const/4 vs const/16（等价）与 httpdns 文件名大小写；MD5 不同次构建实测不同，不作判据。
+
+## 最新修复：我的页侧栏收起后旋转漏出一半（已并入本仓库）
+
+- 现象：侧栏在收起状态下横竖屏互转后，卡片左缘会露出一段（实测竖屏收起转横屏露出 146px），「展开」按钮也偏离左缘约 178px。
+- 根因：`HdMineSidebarController` 点击收起时按当前宽度计算 `translationX` 与按钮位移；旋转时 `HDResponsiveUi.applyHomeAndMine` 只把宽度从 220dp 改成 300dp（或反向），没重算位移，仍沿用旧宽度算出的负偏移。
+- 修复：在 `scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java` 的 `applyHomeAndMine` 中识别收起态（toggle 文本为「展开」或负 translationX），按新目标宽度立即重算 `sidebar` 与 `toggle` 的 `translationX`，并注册一次性 `OnLayoutChangeListener` + 350ms 兜底精修；展开态同时保证内容 `paddingLeft` 切换为对应方向目标值（竖屏 280dp / 横屏 324dp）。纯 Java 层改动，只重新编译 Java helper dex 即可生效。
+- 验证：真机横屏(2560×1600)→竖屏(1600×2560)收起→转回横屏，侧栏完全离屏、「展开」按钮位于左缘 x=8..86；展开态旋转后宽度与内容留白恢复正常。
+
+## 已知残留与边界（v9 之后）
+
+- 在线下发的图片/广告/封面不会改色；744 个含粉色板的索引 PNG 只改了 5 个品牌相关；Compose 错误红保留；smali 零散 hardcode 粉未逐一处理（个别隐藏入口可能仍见粉色）。
+- 夜间模式仅首页/动态/我的实测；直播、会员购、漫画/专栏、离线缓存、投屏等低频页未逐页截图验证。
+- 455 个 Activity 都不再因旋转重建；个别页面未自行实现 `onConfigurationChanged` 重排时会保留旧朝向布局。
+- `NavCapsuleBlurView` 300ms ticker 带来空闲约 3fps 重绘（换取滚动实时模糊）。
+- 重签名客户端未登录验证；登录/付费/版权内容线上功能不保证可用。
+- 本 skill 只覆盖 APK 改动复现；讲解视频/录屏/PPT（`video_explainer*`、`video_ops`）不在范围内。

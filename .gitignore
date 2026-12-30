@@ -1,0 +1,21 @@
+# Never commit APKs, build outputs, decompiled trees or signing keys
+*.apk
+*.apk.idsig
+*.dex
+work/
+out/
+tools/
+deliver/
+
+# Keystores (each user auto-generates locally)
+*.keystore
+*.jks
+
+# Binaries / jars (download apktool via scripts/fetch_apktool.sh)
+*.jar
+
+# OS / Python
+.DS_Store
+__pycache__/
+*.pyc
+.venv/

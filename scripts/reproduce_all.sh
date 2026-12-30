@@ -1,0 +1,203 @@
+#!/usr/bin/env bash
+# reproduce_all.sh — One-command local reproduction of the BiliBili HD Blue patch set (v1–v9).
+# Run from anywhere on your own machine against YOUR OWN copy of the original APK.
+#
+# Usage:
+#   bash scripts/reproduce_all.sh /path/to/iBiliPlayer-bili.apk
+#
+# Env overrides:
+#   WORKSPACE=<dir>      output workspace (default: repo/workspace root inferred from script location)
+#   PYTHON=python3       Python 3 for stdlib scripts
+#   PILLOW_PYTHON=...    Python interpreter with Pillow (auto-detected if unset)
+#   REDECODE=1           force fresh apktool decode
+#   SKIP_BUILD=1         stop after patching + marker checks (skip build/sign)
+#   SKIP_CHECK=1         skip marker verification (not recommended)
+#   ANDROID_SDK_ROOT     Android SDK root (auto-detected from common paths)
+set -euo pipefail
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+
+# If invoked from <ws>/.minimax/skills/*/scripts, lay scripts into <ws>/scripts first
+if [ -z "${_REPRO_IN_WS:-}" ]; then
+  case "$HERE" in
+    */.minimax/skills/*/scripts) WS="${WORKSPACE:-$(cd "$HERE/../../../.." && pwd)}" ;;
+    *)                           WS="${WORKSPACE:-$(cd "$HERE/.." && pwd)}" ;;
+  esac
+  WS="$(cd "$WS" && pwd)"
+  if [ "$HERE" != "$WS/scripts" ]; then
+    mkdir -p "$WS/scripts"
+    cp -R "$HERE/." "$WS/scripts/"
+    echo "[repro] Synced skill scripts to $WS/scripts"
+  fi
+  _REPRO_IN_WS=1 exec bash "$WS/scripts/reproduce_all.sh" "$@"
+fi
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+APK="${1:-${ORIG_APK:-$HOME/Downloads/iBiliPlayer-bili.apk}}"
+APKTOOL_JAR="${APKTOOL_JAR:-$ROOT/tools/apktool_3.0.3.jar}"
+PY="${PYTHON:-python3}"
+EXPECT_MD5="62d4004381583d5c188b5bd354956132"
+EXPECT_SIZE=128166430
+
+die() { echo "ERROR: $*" >&2; exit 1; }
+md5_of() { if md5 -q "$1" >/dev/null 2>&1; then md5 -q "$1"; else md5sum "$1" | awk '{print $1}'; fi; }
+
+if [ -z "${PILLOW_PYTHON:-}" ]; then
+  PILPY=""
+  for cand in "$PY" /usr/bin/python3 python3 python3.13 python3.12 python3.11; do
+    if command -v "$cand" >/dev/null 2>&1 && "$cand" -c "import PIL" >/dev/null 2>&1; then PILPY="$cand"; break; fi
+  done
+  [ -n "$PILPY" ] || die "No Python with Pillow found. Install it (e.g. python3 -m pip install Pillow or sudo apt install python3-pil) or pass PILLOW_PYTHON=/path/to/python3"
+else
+  PILPY="$PILLOW_PYTHON"
+fi
+
+echo "[repro] Workspace: $ROOT"
+echo "== Preflight checks =="
+[ -f "$APK" ] || die "Original APK not found: ${APK} (pass your local iBiliPlayer-bili.apk path: bash scripts/reproduce_all.sh /path/to/iBiliPlayer-bili.apk)"
+command -v "$PY" >/dev/null 2>&1 || die "python3 not found"
+command -v java >/dev/null 2>&1 || die "java not found; install JDK 17 (e.g. sudo apt install openjdk-17-jdk)"
+if [ -n "${JAVAC:-}" ]; then command -v "$JAVAC" >/dev/null 2>&1 || die "JAVAC=$JAVAC not executable"
+elif [ -n "${JAVA_HOME:-}" ] && [ -x "$JAVA_HOME/bin/javac" ]; then :;
+elif [ -x /opt/homebrew/opt/openjdk@17/bin/javac ]; then :;
+else command -v javac >/dev/null 2>&1 || die "javac not found; install JDK 17"; fi
+
+if [ ! -f "$APKTOOL_JAR" ]; then
+  if [ -f "$ROOT/scripts/fetch_apktool.sh" ]; then
+    echo "[repro] apktool 3.0.3 missing; downloading official release via scripts/fetch_apktool.sh ..."
+    bash "$ROOT/scripts/fetch_apktool.sh" || die "Failed to download apktool 3.0.3; run scripts/fetch_apktool.sh manually"
+  fi
+  [ -f "$APKTOOL_JAR" ] || die "Missing apktool 3.0.3 jar: $APKTOOL_JAR"
+fi
+
+# Preflight Android SDK build-tools & android.jar (fail fast before multi-minute patching)
+SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+  for cand in "$HOME/Library/Android/sdk" "$HOME/Android/Sdk" "$HOME/AppData/Local/Android/Sdk"; do
+    if [ -d "$cand" ]; then SDK_ROOT="$cand"; break; fi
+  done
+fi
+BT="${BUILD_TOOLS_DIR:-}"
+if [ -z "$BT" ] && [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/build-tools" ]; then
+  if [ -f "$SDK_ROOT/build-tools/36.1.0/d8" ]; then BT="$SDK_ROOT/build-tools/36.1.0"
+  else BT="$(ls -d "$SDK_ROOT/build-tools/"*/ 2>/dev/null | sort -V | tail -1 || true)"; BT="${BT%/}"; fi
+fi
+if [ -z "$BT" ] || [ ! -f "$BT/d8" ] || [ ! -f "$BT/zipalign" ] || [ ! -f "$BT/apksigner" ]; then
+  die "Android build-tools (d8/zipalign/apksigner) not found. Install via: sdkmanager \"build-tools;36.1.0\" \"platforms;android-36\" and set ANDROID_SDK_ROOT (current: ${SDK_ROOT:-unset})"
+fi
+HAS_JAR=0
+for cand in "$SDK_ROOT/platforms/android-36/android.jar" "$SDK_ROOT/platforms/android-35/android.jar" "$SDK_ROOT/platforms/android-"*/android.jar; do
+  if [ -f "$cand" ]; then HAS_JAR=1; break; fi
+done
+[ "$HAS_JAR" = "1" ] || die "android.jar not found under ${SDK_ROOT:-unset}/platforms; run sdkmanager \"platforms;android-36\""
+echo "[repro] Toolchain OK (SDK=$SDK_ROOT, build-tools=$(basename "$BT"), Pillow=$PILPY)"
+
+MD5_ACT="$(md5_of "$APK")"
+if [ "$MD5_ACT" != "$EXPECT_MD5" ]; then
+  echo "[repro] WARNING: original APK MD5=${MD5_ACT} differs from baseline ${EXPECT_MD5} (${EXPECT_SIZE} bytes). Exact-match patch assertions may fail." >&2
+else
+  echo "[repro] Baseline APK MD5 verified: ${MD5_ACT}"
+fi
+
+echo "== [0/5] Decode =="
+if [ -f "$ROOT/work/apktool-out/apktool.yml" ] && [ "${REDECODE:-0}" != "1" ]; then
+  echo "[repro] SKIP decode: work/apktool-out exists (set REDECODE=1 to force fresh decode)"
+else
+  rm -rf "$ROOT/work/apktool-out"; mkdir -p "$ROOT/work"
+  java -Xmx6g -jar "$APKTOOL_JAR" d -f -o "$ROOT/work/apktool-out" "$APK"
+fi
+
+T="work/apktool-out"
+IS_FULLY_PATCHED=0
+if [ -f "$T/smali_classes5/com/bilibili/bplus/followinglist/home/DynamicHomeTabFragment.smali" ] && \
+   grep -qF "HDResponsiveUi;->bindDynamic" "$T/smali_classes5/com/bilibili/bplus/followinglist/home/DynamicHomeTabFragment.smali" && \
+   [ -f "$T/lib/arm64-v8a/libbili.so" ] && \
+   [ "$(od -An -tx1 -j 36256 -N 8 "$T/lib/arm64-v8a/libbili.so" | tr -d ' \n')" = "00008052c0035fd6" ]; then
+  IS_FULLY_PATCHED=1
+fi
+
+if [ "$IS_FULLY_PATCHED" = "1" ]; then
+  echo "[repro] Existing work/apktool-out is already fully patched. Verifying markers and rebuilding."
+  echo "[repro] (Pass REDECODE=1 to re-decode and re-apply all patches from scratch.)"
+else
+echo "== [1/5] Pink -> Blue recolor + libbili anti-exit patch =="
+"$PY" scripts/recolor.py work/apktool-out
+"$PY" scripts/recolor_theme_map.py work/apktool-out/smali_classes7/o81/c.smali work/apktool-out/smali_classes16/iw2/a.smali
+"$PY" scripts/fix_const16.py work/apktool-out/smali_classes7/o81/c.smali
+"$PILPY" scripts/recolor_png_hue.py work/apktool-out/res/mipmap-*/ic_launcher*.png work/apktool-out/res/drawable-xxhdpi/ic_logo_default.png work/apktool-out/res/drawable-xxhdpi/default_share_image.png work/apktool-out/res/drawable-xxhdpi/ic_brand_splash_mode_select.png
+"$PY" scripts/recolor_png.py apply work/apktool-out/res/drawable-xxhdpi/bili_nologin_avatar.png
+LIBBILI="$ROOT/work/apktool-out/lib/arm64-v8a/libbili.so"
+LIBBILI_HEX="$(od -An -tx1 -j 36256 -N 8 "$LIBBILI" | tr -d ' \n')"
+if [ "$LIBBILI_HEX" = "00008052c0035fd6" ]; then
+  echo "[repro] libbili.so already patched, skipping patch_libbili.py"
+elif [ "$LIBBILI_HEX" = "ff8300d1fd7b01a9" ]; then
+  "$PY" scripts/patch_libbili.py "$LIBBILI"
+else
+  die "libbili.so bytes at 0x8da0 are ${LIBBILI_HEX} (unexpected); re-run with REDECODE=1"
+fi
+
+echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
+"$PY" scripts/apply_ui2_fixes.py
+"$PY" scripts/apply_capsule_nav.py work/apktool-out
+"$PY" scripts/patch_tabhost_clear_bg.py work/apktool-out
+"$PY" scripts/patch_mine_icon_tint.py work/apktool-out
+
+echo "== [3/5] UI fixes ui3 .. ui9 =="
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py; do
+  "$PY" "scripts/$s"
+done
+
+if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
+  echo "== [4/5] Workspace marker verification (26 checks) =="
+  T="work/apktool-out"; FAIL=0
+  need() {
+    if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
+    if grep -qF -- "$3" "$T/$2"; then echo "  ok   $1"; else echo "  MISS $1 ($2 missing $3)" >&2; FAIL=1; fi
+  }
+  need "1 capsule bg drawable" "res/drawable/bili_nav_capsule_bg.xml" "bili_nav_capsule_bg_top"
+  need "2 layout blur layer" "res/layout/bili_app_fragment_main_hd.xml" "bili_nav_blur"
+  need "3 search width dimen ref" "res/layout/bili_app_fragment_main_hd.xml" "bili_home_search_width"
+  need "4 portrait dimens" "res/values-port/dimens.xml" "bili_home_search_width"
+  need "5 TabHost clear bg" "smali_classes7/com/bilibili/lib/homepage/widget/TabHost.smali" "bili-capsule-clear-unit-bg"
+  need "6 mine remote icon tint" "smali_classes16/yu2/b.smali" "bili-mine-icon-blue-tint"
+  need "7 mine sidebar controller (ui2)" "smali_classes16/tv/danmaku/bilibilihd/ui/main/mine/HdMineSidebarController.smali" "OnClickListener"
+  need "8 home tab shadow color (ui2)" "res/values/colors.xml" "bili_tab_shadow_start"
+  need "9 orientation helper (ui3+ui4)" "smali_classes16/tv/danmaku/bilibilihd/ui/HDUiOrientationHelper.smali" "HDResponsiveUi;->onConfigChanged"
+  need "10 intro panel swipe helper (ui3+ui8)" "smali_classes9/com/bilibili/ship/theseus/hd/detail/HDIntroPanelSwipeHelper.smali" "isPanelExpandedForSwipe"
+  need "11 detail activity swipe entry (ui3)" "smali_classes9/com/bilibili/ship/theseus/hd/detail/HDUnitedBizDetailsActivity.smali" "HDIntroPanelSwipeHelper"
+  need "12 live drawer gesture (ui4)" "smali_classes4/com/bilibili/bililive/room/ui/roomv3/LiveRoomActivityV3.smali" "HDLiveRecommendSwipeHelper;->onTouch"
+  need "13 live host state hook (ui5)" "smali_classes4/com/bilibili/bililive/room/ui/roomv3/LiveRoomActivityV3.smali" "HDLiveRecommendSwipeHelper;->onHostState"
+  need "14 WebView Mobile UA (ui4)" "smali_classes6/com/bilibili/lib/biliweb/j.smali" "withMobileUa"
+  need "15 mine sidebar gesture (ui5)" "smali_classes16/tv/danmaku/bili/MainActivityV2.smali" "HDMineSidebarSwipeHelper"
+  need "16 fullscreen button landscape (ui6)" "smali_classes23/com/bilibili/app/gemini/player/widget/story/GeminiPlayerFullscreenWidget.smali" "onPlayerFullscreenClick"
+  need "17 exit fullscreen restore (ui6)" "smali_classes9/nq1/a.smali" "onScreenStateFullscreen"
+  need "17b mine sidebar pad by orientation (ui3)" "smali_classes16/tv/danmaku/bilibilihd/ui/main/mine/HdMineSidebarController.smali" "mineContentPadDp"
+  need "17c live home portrait 3-col (ui3)" "smali_classes4/com/bilibili/bililive/videoliveplayer/ui/live/home/LiveHomeFragment.smali" "HDUiOrientationHelper;->isPortrait"
+  need "17d bangumi portrait offsets (ui3+ui8)" 'smali_classes8/com/bilibili/ogv/operation/modular/base/BangumiBaseModularFragmentV4$f.smali' "isPortraitApp"
+  need "18 Grid span clamp (ui7)" "smali/androidx/recyclerview/widget/GridLayoutManager.smali" "hdclamp_getSpanSize"
+  need "19 dynamic rebind (ui9)" "smali_classes5/com/bilibili/bplus/followinglist/home/DynamicHomeTabFragment.smali" "HDResponsiveUi;->bindDynamic"
+  need "20 unlock landscape orientation (ui3)" "AndroidManifest.xml" "screenOrientation=\"fullUser\""
+  need "21 rotation configChanges (ui3)" "AndroidManifest.xml" "uiMode|orientation|screenSize"
+  HEX="$(od -An -tx1 -j 36256 -N 8 "$T/lib/arm64-v8a/libbili.so" | tr -d ' \n')"
+  if [ "$HEX" = "00008052c0035fd6" ]; then echo "  ok   22 libbili.so anti-exit bytes"; else echo "  MISS 22 libbili.so bytes (got ${HEX})" >&2; FAIL=1; fi
+  for d in orig_ui2_backup orig_ui3_backup; do
+    if [ -d "work/$d" ]; then echo "  ok   23 backup dir work/$d"; else echo "  MISS backup dir work/$d" >&2; FAIL=1; fi
+  done
+  if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" != "1" ]; then die "Marker verification failed after applying patches. Re-run cleanly with REDECODE=1"; fi
+  echo "[repro] All markers OK"
+  if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" = "1" ]; then
+    die "Existing work/apktool-out failed marker verification (partially patched or modified). Re-run with REDECODE=1 to rebuild cleanly from the original APK."
+  fi
+fi
+fi
+
+if [ "${SKIP_BUILD:-0}" = "1" ]; then echo "[repro] SKIP_BUILD=1: patching done, build skipped"; exit 0; fi
+echo "== [5/5] Rebuild + align + sign =="
+bash scripts/build_apk.sh
+OUT="$ROOT/out/iBiliPlayer-bilibili-blue-signed.apk"
+[ -f "$OUT" ] || die "Build finished but APK missing: $OUT"
+if [ -f "$ROOT/scripts/verify_apk.sh" ]; then bash "$ROOT/scripts/verify_apk.sh" "$OUT"; fi
+echo "[repro] Output APK: $OUT"
+echo "[repro] Size: $(wc -c < "$OUT" | tr -d ' ') bytes; MD5: $(md5_of "$OUT") (varies per build; markers + signature are authoritative)"
+echo "[repro] DONE. Install (uninstall official build first): adb uninstall tv.danmaku.bilibilihd && adb install \"$OUT\""

@@ -166,6 +166,7 @@ public final class HDIntroSwipeHelper {
             return false;
         }
         if (HDResponsiveUi.isPortrait()) {
+            HDResponsiveUi.dbg("swipe ignore: portrait");
             return false;
         }
 
@@ -180,10 +181,12 @@ public final class HDIntroSwipeHelper {
 
             View content = activity.findViewById(ID_CONTENT);
             if (content == null) {
+                HDResponsiveUi.dbg("swipe ignore: content null");
                 return false;
             }
             View coord = activity.findViewById(ID_COORD);
             if (coord == null) {
+                HDResponsiveUi.dbg("swipe ignore: coord null");
                 return false;
             }
 
@@ -213,9 +216,11 @@ public final class HDIntroSwipeHelper {
                 eligible = true;
             }
             if (!eligible) {
+                HDResponsiveUi.dbg("swipe down ineligible x=" + x + " expanded=" + expanded);
                 return false;
             }
 
+            HDResponsiveUi.dbg("swipe down x=" + x + " expanded=" + expanded + " vis=" + content.getVisibility());
             tracking = true;
             trackedActivity = activity;
             addHeld(ev);

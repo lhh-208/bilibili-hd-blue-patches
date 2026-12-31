@@ -143,6 +143,13 @@
   - `HDPlayerPortraitHelper.onScreenStateFullscreen(false)`（退全屏钩子）兜底：若面板仍为 GONE（收起态），恢复标准展开布局（`expandInstant`）。
 - 真机验证（HEY2-W09）：① 展开态点放大按钮 → 先看到面板滑出（全宽视频中间态）→ 进入全屏 → 点右下返回 → 简介栏正常展开；② 右滑收起 → 点放大进全屏 → 再点右下返回 → 简介栏正常展开（不再半截）；③ 滑动收起/唤出、长按 2x 加速（「▶▶ 倍速播放中」）均正常。
 
+- **ui12 追加（2026-12-31 深夜：简介收起/展开宽度逐帧动画 + 全屏左滑唤出修复）**：
+  - **宽度逐帧动画**（`HDPanelAnimator.java` 重写）：`setCollapsed` 改为 `ValueAnimator`（280ms，`DecelerateInterpolator`）逐帧改 `coordinator_layout` 宽度 —— 动画期间 LP 为「左侧锚定（leftToLeft=0）+ 固定像素宽」，收起 1763→2560px（视频区逐渐变大）、展开 2560→1763px；`content_container` 保持固定宽 797px 并以 `translationX=(w-startW)/2` 跟随滑出/滑入；结束 `applyStable` 恢复原稳定 LP（展开：weight 5 + rightToLeft=content、content VISIBLE；收起：全宽 weight 0、content GONE）。`expandInstant` / `abort` / 中途反向续播（`sCurW`）保留。录屏抽帧（1280×800，0.05s/帧）实测：收起时面板左边界 882→1127→1183→1238→1258→1276→完全滑出（约 0.9–1.15s 完成）；展开 1259→1216→1164→1124→1092→1083→882，逐帧渐进无瞬间跳变。
+  - **全屏左滑唤出简介瞬间收起/失效（手势收起简介 → 点放大进全屏 → 全屏左滑）根因**：从「滑动手势收起」态点放大进全屏时，`interceptFullscreenClick` 已先 `expandInstant` 恢复标准展开；但 App 真正进入全屏后把 `content_container` 置为 `GONE`（不是推到屏外）。旧 `onPanelSwipe(false)` 只用 `isPanelOffscreen()`（要求 VISIBLE 且位于屏外）判定 → 判 false → 误走半屏展开动画 `HDPanelAnimator.setCollapsed(false)`：在全屏里做展开动画（`updateViewPort` 宽度在 2560 与动画值之间抖动），面板闪一下随即消失（即用户看到的「唤出简介瞬间收起」）。
+  - **修复**：`HDPlayerPortraitHelper` 新增 `sFullscreenActive`（由 `onScreenStateFullscreen` 钩子同步）；`onPanelSwipe(false)` 改为 `sFullscreenActive || isPanelOffscreen(activity)` 即走 `revealPanelFromFullscreen()`（`onBackPressed()` 退出全屏 → `onScreenStateFullscreen(false)` 里 `restorePanelLayoutAfterFullscreen()` 恢复标准展开布局，300ms 后 `scheduleExpandDelayed()` 再校正）；同时修正 `onScreenStateFullscreen` 先把 `sPanelRevealPending` 清掉再判断、导致 pending 分支（保留横屏 / 延时展开）永远进不去的顺序 bug。
+  - **诊断日志**：`HDIntroSwipeHelper` / `HDPlayerPortraitHelper` 增加 `HDResponsiveUi.dbg(...)`（`swipe down …` / `onPanelSwipe … fullscreen=…` / `fs state=…` / `panel reveal from fullscreen`），仅在 `setprop log.tag.ui4dbg DEBUG` 时输出，默认 INFO 静默。
+  - **真机验证**（HEY2-W09，2560×1600 横屏，`out/iBiliPlayer-bilibili-blue-signed.apk` MD5 `a624fe3854d0189379f9d08db31c0657`、134,760,656 字节、25 dex、v1/v2/v3 true、30 markers 全过）：路径 B（右滑收起 → 点屏幕唤出控制栏 → 点放大进全屏 → 全屏左滑）日志 `onPanelSwipe collapse=false offscreen=false fullscreen=true` → `panel reveal from fullscreen` → `fs state=false pending=true` → `fullscreen exit: restore standard expanded panel`，恢复半屏展开（不再闪退）；路径 A（展开态点放大 → 面板滑出动画 → 全屏 → 左滑唤出）同样正常；收起/展开宽度动画录屏抽帧确认逐帧渐进。
+
 ## 已知残留与边界（v9 之后）
 
 - 在线下发的图片/广告/封面不会改色；744 个含粉色板的索引 PNG 只改了 5 个品牌相关；Compose 错误红保留；smali 零散 hardcode 粉未逐一处理（个别隐藏入口可能仍见粉色）。

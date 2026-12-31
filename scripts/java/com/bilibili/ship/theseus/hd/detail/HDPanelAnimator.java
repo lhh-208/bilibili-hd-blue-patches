@@ -13,24 +13,18 @@ import java.lang.reflect.Method;
 /**
  * Drawer animation for the HD video detail right-hand intro panel.
  *
- * The panel (content_container) slides horizontally with translationX only (a draw-time property that
- * never triggers layout), while the coordinator stays in the full-width LayoutParams state that the
- * app itself also uses (width=0, leftToLeft=parent, rightToRight=parent, weight=0). This avoids the
- * app's own updateContainerSize() flow resetting an animated LP width back to 0 mid-animation.
+ * The animation runs at the display frame rate (ValueAnimator frame callback) and resizes the
+ * video area progressively instead of snapping:
  *
- * Geometry when the coordinator is full-width (parentW = fullW, panel width = cw):
- *   content base layout left = fullW - cw/2  (bias 0.5 between coordinator.right and parent.right)
- *   expanded visual left     = fullW - cw
- *   collapsed visual left    = fullW      (completely off-screen to the right)
- *   txExpand   = (fullW - cw) - baseLeft
- *   txCollapse = fullW - baseLeft + 1
+ *   coordinator_layout (video area) has a free fixed width animated from
+ *   fullW - cw (expanded) <-> fullW (collapsed) with left anchor only,
+ *   content_container keeps its fixed width cw and rides on the coordinator's right edge
+ *   (translationX compensates the centring bias of its two constraints), so the panel slides
+ *   out/in together with the growing/shrinking video area.
  *
- * Collapse: set coordinator to full-width LP once, shift content by txExpand so its on-screen
- * position stays put, then animate translationX txExpand -> txCollapse; at the end hide content and
- * apply the stable collapsed LP. Expand: keep coordinator full-width, show content at txCollapse
- * (off-screen), animate translationX txCollapse -> txExpand; at the end apply the stable expanded LP
- * (coordinator weight 5.0 + rightToLeft=content), which snaps the video area back to fullW - cw while
- * the panel is already in place covering the remaining cw pixels.
+ * When the animation ends the original stable LayoutParams are re-applied
+ * (expanded: coordinator weight 5 + rightToLeft=content, content VISIBLE;
+ *  collapsed: coordinator full-width weight 0, content GONE).
  *
  * ConstraintLayout$LayoutParams fields are accessed via reflection so this class only depends on
  * the Android SDK at compile time (lives in the extra classesN.dex).
@@ -47,13 +41,10 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
     private static View sContent;
     private static ViewGroup.LayoutParams sCoordLp;
     private static boolean sTargetCollapsed;
-
-    // Metrics cached for the running animation (recomputed on every fresh setCollapsed).
     private static int sFullW;
     private static int sCw;
-    private static int sBaseLeft;
-    private static float sTxExpand;
-    private static float sTxCollapse;
+    private static int sStartW;
+    private static float sCurW;
 
     private HDPanelAnimator() {
     }
@@ -63,7 +54,6 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
             return;
         }
         if (tv.danmaku.bilibilihd.ui.HDResponsiveUi.isPortrait()) {
-            // The panel is not a side drawer in portrait (the player page splits vertically).
             return;
         }
         View content = activity.findViewById(ID_CONTENT);
@@ -84,7 +74,6 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         int fullW = parent.getWidth();
         int cw = stableContentWidth(content);
         if (fullW <= 0 || cw <= 0 || cw >= fullW) {
-            // Not laid out yet (or unusable dimensions): fall back to the original immediate switch.
             cancelRunning();
             applyStable(content, coord, collapse);
             return;
@@ -93,61 +82,34 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         ValueAnimator running = sAnimator;
         if (running != null) {
             boolean oldTarget = sTargetCollapsed;
-            float curTx = content.getTranslationX();
+            float curW = sCurW;
             int oldFullW = sFullW;
             int oldCw = sCw;
-            int oldBaseLeft = sBaseLeft;
-            float oldTxExpand = sTxExpand;
-            float oldTxCollapse = sTxCollapse;
-            // Detach first so cancel()'s onAnimationEnd does not apply the old target state.
             sAnimator = null;
             sCoord = null;
             sContent = null;
             sCoordLp = null;
             running.cancel();
             if (oldTarget == collapse) {
-                // Already heading to the requested state: finish immediately at the stable end state.
                 applyStable(content, coord, collapse);
                 return;
             }
-            if (oldFullW == fullW && oldCw == cw && oldCw > 0) {
-                // Reverse direction from the current translationX towards the other endpoint.
-                float targetTx = collapse ? oldTxCollapse : oldTxExpand;
-                startAnim(content, coord, collapse, curTx, targetTx,
-                        oldFullW, oldCw, oldBaseLeft, oldTxExpand, oldTxCollapse);
+            if (oldFullW == fullW && oldCw == cw) {
+                startAnim(content, coord, collapse, curW, fullW, cw);
                 return;
             }
-            // Metrics changed mid-flight: snap to the old target's stable state and handle as a fresh call.
             applyStable(content, coord, oldTarget);
         }
 
         boolean currentlyExpanded = content.getVisibility() == View.VISIBLE;
         if (collapse != currentlyExpanded) {
-            // Already in the requested state (expanded: content VISIBLE; collapsed: content GONE).
             applyStable(content, coord, collapse);
             return;
         }
 
-        int baseLeft = fullW - cw / 2;
-        float txCollapse = (float) (fullW - baseLeft + 1);
-        float txExpand;
-        if (collapse) {
-            // Currently expanded: use the panel's current layout left if it looks sane so the visual
-            // start position does not move when the coordinator switches to full width.
-            int expandedLeft = fullW - cw;
-            int cl = content.getLeft();
-            if (cl > 0 && cl < fullW && cl != baseLeft) {
-                expandedLeft = cl;
-            }
-            txExpand = (float) (expandedLeft - baseLeft);
-            startAnim(content, coord, true, txExpand, txCollapse,
-                    fullW, cw, baseLeft, txExpand, txCollapse);
-        } else {
-            // Currently collapsed (content GONE): derive both endpoints from the layout geometry.
-            txExpand = (float) ((fullW - cw) - baseLeft);
-            startAnim(content, coord, false, txCollapse, txExpand,
-                    fullW, cw, baseLeft, txExpand, txCollapse);
-        }
+        int startW = fullW - cw;
+        float fromW = collapse ? (float) startW : (float) fullW;
+        startAnim(content, coord, collapse, fromW, fullW, cw);
     }
 
     /** Restores the standard expanded layout immediately (no animation). */
@@ -170,10 +132,8 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         applyStable(content, coord, false);
     }
 
-    private static void startAnim(View content, View coord, boolean collapse, float fromTx, float toTx,
-            int fullW, int cw, int baseLeft, float txExpand, float txCollapse) {
-        // Keep the panel's original LP bias so the base layout left is fullW - cw/2 while the
-        // coordinator is full-width.
+    private static void startAnim(View content, View coord, boolean collapse, float fromW,
+            int fullW, int cw) {
         ViewGroup.LayoutParams contentLp = content.getLayoutParams();
         if (!isConstraintLp(contentLp)) {
             applyStable(content, coord, collapse);
@@ -183,10 +143,11 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         content.setLayoutParams(contentLp);
         content.setVisibility(View.VISIBLE);
 
-        // Coordinator stays in the app-approved full-width state for the whole animation.
-        applyFullWidthLp(coord);
+        int startW = fullW - cw;
+        float targetW = collapse ? (float) fullW : (float) startW;
 
-        content.setTranslationX(fromTx);
+        applyAnimLp(coord, fromW);
+        content.setTranslationX((fromW - (float) startW) / 2f);
 
         sCoord = coord;
         sContent = content;
@@ -194,11 +155,10 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         sTargetCollapsed = collapse;
         sFullW = fullW;
         sCw = cw;
-        sBaseLeft = baseLeft;
-        sTxExpand = txExpand;
-        sTxCollapse = txCollapse;
+        sStartW = startW;
+        sCurW = fromW;
 
-        ValueAnimator anim = ValueAnimator.ofFloat(fromTx, toTx);
+        ValueAnimator anim = ValueAnimator.ofFloat(fromW, targetW);
         anim.setDuration(DURATION_MS);
         anim.setInterpolator(new DecelerateInterpolator());
         HDPanelAnimator listener = new HDPanelAnimator();
@@ -226,14 +186,17 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         if (!(value instanceof Float)) {
             return;
         }
-        float tx = ((Float) value).floatValue();
-        // Guard: keep the coordinator in full-width LP even if app logic touched its LayoutParams.
+        float w = ((Float) value).floatValue();
+        sCurW = w;
         ViewGroup.LayoutParams lp = coord.getLayoutParams();
-        if (lp == null || lp != sCoordLp || lp.width != 0) {
-            applyFullWidthLp(coord);
+        if (lp == null || lp != sCoordLp) {
+            applyAnimLp(coord, w);
             sCoordLp = coord.getLayoutParams();
+        } else {
+            lp.width = Math.max(1, Math.round(w));
+            coord.setLayoutParams(lp);
         }
-        content.setTranslationX(tx);
+        content.setTranslationX((w - (float) sStartW) / 2f);
     }
 
     @Override
@@ -291,16 +254,19 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         }
     }
 
-    /** Coordinator LP for the app-approved full-width (collapsed) state. */
-    private static void applyFullWidthLp(View coord) {
+    /**
+     * Coordinator LP during the animation: fixed width (animated px), anchored to the left only so
+     * the video area grows/shrinks from the left edge.
+     */
+    private static void applyAnimLp(View coord, float width) {
         ViewGroup.LayoutParams lp = coord.getLayoutParams();
         if (!isConstraintLp(lp)) {
             return;
         }
-        lp.width = 0;
+        lp.width = Math.max(1, Math.round(width));
         setIntField(lp, "leftToLeft", 0);
         setIntField(lp, "leftToRight", -1);
-        setIntField(lp, "rightToRight", 0);
+        setIntField(lp, "rightToRight", -1);
         setIntField(lp, "rightToLeft", -1);
         setFloatField(lp, "horizontalWeight", 0f);
         setFloatField(lp, "horizontalBias", DEFAULT_BIAS);

@@ -85,7 +85,7 @@ python3 scripts/apply_ui8_fixes.py   # v7：直播首页卡片顶距 a→d；简
 python3 scripts/apply_ui9_fixes.py   # v9：动态页注入 HDResponsiveUi.bindDynamic(p1,p2)
 python3 scripts/apply_ui10_fixes.py  # ui10：「我的」页侧栏切出再进入默认展开
 python3 scripts/apply_ui11_fixes.py  # ui11：竖屏隐私弹窗边距 + 播放页手势改走 HDIntroSwipeHelper + 非全屏长按 2x
-python3 scripts/apply_ui12_fixes.py  # ui12：全屏按钮滑出动画 + 修复滑动收起后点全屏按钮卡死（简介只露一半）
+python3 scripts/apply_ui12_fixes.py  # ui12：全屏按钮滑出动画 + 修复滑动收起后点全屏按钮卡死 + 收起/展开宽度逐帧动画 + 全屏左滑唤出修复
 ```
 
 **[4] 标记校验**：`reproduce_all.sh` 自动跑；手工清单见 §4。

@@ -331,35 +331,7 @@ public final class HDPlayerPortraitHelper {
                 HDPanelAnimator.expandInstant(a);
                 return false;
             }
-            if (sFullscreenDeferPending) {
-                return true;
-            }
-            // Expanded: slide the panel out first, then replay the real click so entering
-            // fullscreen is not abrupt.
-            HDResponsiveUi.dbg("fs click expanded: animate collapse then fullscreen");
-            final View w = widget;
-            final Activity act = a;
-            sFullscreenDeferPending = true;
-            HDPanelAnimator.setCollapsed(act, true);
-            sHandler.postDelayed(new Runnable() {
-                @Override
-                public void run() {
-                    if (!sFullscreenDeferPending) {
-                        return;
-                    }
-                    sFullscreenDeferPending = false;
-                    if (act.isFinishing()) {
-                        return;
-                    }
-                    try {
-                        Method m = w.getClass().getMethod("hdClickImpl", View.class);
-                        m.invoke(w, (View) null);
-                    } catch (Throwable t) {
-                        HDResponsiveUi.dbg("fs click replay failed: " + t);
-                    }
-                }
-            }, 300L);
-            return true;
+            return false; // hdUi14NativeRepoV4: use native fullscreen click directly
         } catch (Throwable ignored) {
             return false;
         }

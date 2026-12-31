@@ -162,3 +162,5 @@ adb logcat -d -b crash | tail -n 5
 ## 9. License
 
 本仓库原创的脚本与文档以 [MIT License](LICENSE) 发布（详见文件末尾的非许可范围说明）。哔哩哔哩的名称与图标商标归原权利人所有，此处仅作兼容性说明（nominative use）。
+
+后续增量补丁（已接入 `reproduce_all.sh` 自动按序执行）：`ui16` 面板原生状态机等比切换（避免 SurfaceView 自绘缩放拉伸/卡顿与收起闪黑）；`ui17` 横屏屏幕下方 1/5 区域手势只用于拖动进度条、不触发简介侧滑。

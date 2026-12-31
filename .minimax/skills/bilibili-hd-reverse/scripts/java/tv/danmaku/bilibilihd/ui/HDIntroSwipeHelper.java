@@ -179,6 +179,16 @@ public final class HDIntroSwipeHelper {
             tracking = false;
             panelDir = false;
 
+            // hdUi17BottomQuarterSeek: bottom 1/5 of screen belongs exclusively to player progress/seek.
+            float hdWinH = activity.getWindow().getDecorView().getHeight();
+            if (hdWinH <= 0) {
+                hdWinH = activity.getResources().getDisplayMetrics().heightPixels;
+            }
+            if (hdWinH > 0 && ev.getY() >= hdWinH * 0.8f) {
+                HDResponsiveUi.dbg("swipe skip bottom 1/5 y=" + ev.getY() + " h=" + hdWinH);
+                return false;
+            }
+
             View content = activity.findViewById(ID_CONTENT);
             if (content == null) {
                 HDResponsiveUi.dbg("swipe ignore: content null");

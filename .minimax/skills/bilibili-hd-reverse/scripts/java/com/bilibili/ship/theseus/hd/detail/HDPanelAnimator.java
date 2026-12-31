@@ -1,47 +1,47 @@
 package com.bilibili.ship.theseus.hd.detail;
 
-import android.animation.Animator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewTreeObserver;
 import android.view.animation.PathInterpolator;
+import android.widget.ImageView;
 
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.IdentityHashMap;
+import java.util.Map;
 
 /**
- * Drawer animation for the HD video detail right-hand intro panel (ui14 smooth rewrite).
+ * Native ScreenState-repository backed panel switch with card-ghost bridge.
+ * hdUi14NativeRepoV5
  *
- * hdUi14SmoothPanel: the old implementation changed coordinator LayoutParams.width on EVERY frame,
- * which forced full ConstraintLayout + player measure/layout on the UI thread (~42ms median frame
- * time measured via gfxinfo) plus per-frame Surface viewport resizes. That produced the visible
- * 'slow then fast' jumpiness (animator advances by wall-clock time while UI frames stall).
- *
- * Now:
- *  - Layout is applied ONCE before the animation (coord fixed width baseW=startW anchored left,
- *    content fixed width cw leftToRight=coord).
- *  - Each animation frame ONLY updates hardware-layer properties: coord.setScaleX(edge/baseW)
- *    (pivotX=0) and content.setTranslationX(edge-baseW). Zero measure/layout and zero Surface
- *    buffer resize during the animation.
- *  - edge goes fullW->startW (reveal) or startW->fullW (collapse); the content card's visual left
- *    edge always equals the video's visual right edge. At p=1 (reveal) scaleX=1 and
- *    translationX=0 match the stable layout exactly, so finishCurrent() applies applyStable with
- *    no visible jump.
- *  - Uses a smooth decelerating cubic-bezier PathInterpolator and keeps the same public API
- *    (setCollapsed / expandInstant / abort) so HDPlayerPortraitHelper callers are unchanged.
+ * - Delegates switching to native screenstate repository: e() switchToFullscreen (full-width),
+ *   g() switchToHalfscreen (two columns). Video content scales proportionally via player itself.
+ * - Eliminates the 1-2 frame black card-sized hole during collapse: native e() hides content first
+ *   and widens video 1-2 frames later. Before calling e() we snapshot the ordinary card View via
+ *   View.draw() into an ImageView placed at the exact same position above it. Once coord reaches
+ *   full width, the card ghost fades out over 120ms, so the card slot is never exposed as black.
+ * - Zero per-frame relayout, zero video transform.
  */
-public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListener, Animator.AnimatorListener {
+public final class HDPanelAnimator {
 
     private static final int ID_CONTENT = 0x7f090931;
     private static final int ID_COORD = 0x7f090978;
-    private static final long DURATION_MS = 300L;
+    private static final String REPO_IFACE = "com.bilibili.ship.theseus.united.page.screenstate.d";
 
-    private static ValueAnimator sAnimator;
-    private static View sCoord;
-    private static View sContent;
-    private static boolean sTargetCollapsed;
-    private static float sCurEdge;
+    private static WeakReference<Activity> sRepoAct;
+    private static Object sRepoObj;
+
+    private static ImageView sGhost;
+    private static ViewGroup sGhostParent;
+    private static ValueAnimator sGhostAnim;
 
     private HDPanelAnimator() {
     }
@@ -50,233 +50,276 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         if (activity == null || tv.danmaku.bilibilihd.ui.HDResponsiveUi.isPortrait()) {
             return;
         }
-        View content = activity.findViewById(ID_CONTENT);
-        View coord = activity.findViewById(ID_COORD);
-        if (content == null || coord == null || coord.getParent() == null) {
-            return;
-        }
-        if (!"androidx.constraintlayout.widget.ConstraintLayout$LayoutParams".equals(coord.getLayoutParams().getClass().getName())
-                || !"androidx.constraintlayout.widget.ConstraintLayout$LayoutParams".equals(content.getLayoutParams().getClass().getName())) {
-            return;
-        }
-        View parent = (coord.getParent() instanceof View) ? (View) coord.getParent() : null;
-        if (parent == null) {
-            cancelRunning(coord, content);
-            applyStable(content, coord, collapse);
-            return;
-        }
-        int fullW = parent.getWidth();
-        int cw = stableContentWidth(content, fullW);
-        if (fullW <= 0 || cw <= 0 || cw >= fullW) {
-            cancelRunning(coord, content);
-            applyStable(content, coord, collapse);
-            return;
+        final View content = activity.findViewById(ID_CONTENT);
+        final View coord = activity.findViewById(ID_COORD);
+
+        if (collapse && content != null && coord != null && content.getVisibility() == View.VISIBLE) {
+            startCardGhost(content, coord);
+        } else {
+            clearGhost();
         }
 
-        ValueAnimator running = sAnimator;
-        if (running != null) {
-            boolean oldTarget = sTargetCollapsed;
-            float curEdge = sCurEdge;
-            cancelRunning(coord, content);
-            if (oldTarget == collapse) {
-                // Already animating toward this exact state: keep it smooth, do not snap.
-                resumeToward(content, coord, collapse, curEdge, fullW, cw);
+        Object repo = findRepo(activity);
+        if (repo != null) {
+            try {
+                Method m = repo.getClass().getMethod(collapse ? "e" : "g");
+                m.setAccessible(true);
+                m.invoke(repo);
+                Log.i("ui14repo", "native switch ok: repo=" + repo.getClass().getName() + " method=" + (collapse ? "e" : "g"));
+                if (collapse && coord != null) {
+                    scheduleGhostRelease(coord);
+                }
                 return;
+            } catch (Throwable t) {
+                Log.w("ui14repo", "native invoke failed, fallback: " + t);
             }
-            startAnim(content, coord, collapse, curEdge, fullW, cw);
-            return;
         }
-
-        boolean expandedNow = (content.getVisibility() == View.VISIBLE)
-                && isCoordAtExpandedWidth(coord, fullW, cw)
-                && coord.getScaleX() == 1f && content.getTranslationX() == 0f;
-        if (!collapse && expandedNow) {
-            applyStable(content, coord, false);
-            return;
-        }
-        if (collapse && content.getVisibility() != View.VISIBLE
-                && coord.getScaleX() == 1f && content.getTranslationX() == 0f) {
-            applyStable(content, coord, true);
-            return;
-        }
-
-        float fromEdge = collapse ? (float) (fullW - cw) : (float) fullW;
-        if (content.getVisibility() == View.VISIBLE && isCoordAtExpandedWidth(coord, fullW, cw)) {
-            fromEdge = (float) (fullW - cw);
-        }
-        startAnim(content, coord, collapse, fromEdge, fullW, cw);
-    }
-
-    private static boolean isCoordAtExpandedWidth(View coord, int fullW, int cw) {
-        int w = coord.getWidth();
-        return w > 0 && Math.abs(w - (fullW - cw)) <= Math.max(4, (fullW - cw) / 50);
+        clearGhost();
+        applyStableNow(content, coord, collapse);
     }
 
     public static void expandInstant(Activity activity) {
-        if (activity == null || tv.danmaku.bilibilihd.ui.HDResponsiveUi.isPortrait()) {
-            return;
-        }
-        View content = activity.findViewById(ID_CONTENT);
-        View coord = activity.findViewById(ID_COORD);
-        if (content == null || coord == null) {
-            return;
-        }
-        cancelRunning(coord, content);
-        applyStable(content, coord, false);
+        setCollapsed(activity, false);
     }
-
-    private static void resumeToward(View content, View coord, boolean collapse, float fromEdge, int fullW, int cw) {
-        startAnim(content, coord, collapse, fromEdge, fullW, cw);
-    }
-
-    private static void startAnim(View content, View coord, boolean collapse, float fromEdge,
-            int fullW, int cw) {
-        ViewGroup.LayoutParams lpObj = coord.getLayoutParams();
-        ViewGroup.LayoutParams clpObj = content.getLayoutParams();
-        if (clpObj == null || lpObj == null) {
-            cancelRunning(coord, content);
-            applyStable(content, coord, collapse);
-            return;
-        }
-
-        int startW = fullW - cw;
-        float targetLeft = (float) startW;
-        if (collapse) {
-            // When collapsing from an already-collapsed or fullscreen panel, nothing to slide.
-            if (content.getVisibility() != View.VISIBLE && fromEdge >= fullW - 2f) {
-                applyStable(content, coord, true);
-                return;
-            }
-            targetLeft = (float) fullW;
-        } else {
-            // When revealing an already-expanded panel, settle immediately.
-            if (content.getVisibility() == View.VISIBLE && isCoordAtExpandedWidth(coord, fullW, cw)
-                    && content.getTranslationX() == 0f && fromEdge <= startW + 4f) {
-                applyStable(content, coord, false);
-                return;
-            }
-        }
-
-        // ONE-TIME layout setup for the animation: ONLY coord gets a fixed width startW (matching
-        // startW = fullW - cw). content's own LayoutParams constraints are NEVER touched, so its
-        // original constraints naturally place it at x=startW (span width == content width cw).
-        setFloatField(clpObj, "horizontalBias", 0.5f);
-
-        lpObj.width = startW;
-        setIntField(lpObj, "leftToLeft", 0);
-        setIntField(lpObj, "leftToRight", -1);
-        setIntField(lpObj, "rightToRight", -1);
-        setIntField(lpObj, "rightToLeft", -1);
-        setFloatField(lpObj, "horizontalWeight", 0f);
-        setFloatField(lpObj, "horizontalBias", 0.5f);
-        resolveLp(coord, lpObj);
-
-        coord.setPivotX(0f);
-        coord.setPivotY(0f);
-        content.setVisibility(View.VISIBLE);
-        applyEdge(coord, content, startW, fromEdge);
-
-        coord.setLayoutParams(lpObj);
-        content.setLayoutParams(clpObj);
-
-        sCoord = coord;
-        sContent = content;
-        sTargetCollapsed = collapse;
-        sCurEdge = fromEdge;
-
-        float finalTargetEdge = targetLeft;
-        // ValueAnimator drives progress 0..1 (linear time); PathInterpolator shapes easing.
-        ValueAnimator anim = ValueAnimator.ofFloat(fromEdge, finalTargetEdge);
-        anim.setDuration(DURATION_MS);
-        anim.setInterpolator(new PathInterpolator(0.2f, 0.0f, 0.0f, 1.0f));
-        HDPanelAnimator listener = new HDPanelAnimator();
-        anim.addUpdateListener(listener);
-        anim.addListener(listener);
-        sAnimator = anim;
-        anim.start();
-    }
-
-    private static void applyEdge(View coord, View content, float startW, float edge) {
-        float scale = (startW > 0f) ? (edge / startW) : 1f;
-        if (scale < 0.01f) {
-            scale = 0.01f;
-        }
-        // coord visual right edge = 0 + startW * (edge/startW) = edge.
-        // content is laid out at x=startW (its available span width equals its own width cw),
-        // so translationX = (edge - startW) puts content's visual left edge at exactly edge.
-        coord.setScaleX(scale);
-        content.setTranslationX(edge - startW);
-    }
-
-    @Override
-    public void onAnimationUpdate(ValueAnimator animation) {
-        if (animation == null || animation != sAnimator) {
-            return;
-        }
-        View coord = sCoord;
-        View content = sContent;
-        if (coord == null || content == null) {
-            sAnimator = null;
-            return;
-        }
-        Object value = animation.getAnimatedValue();
-        if (!(value instanceof Float)) {
-            return;
-        }
-        float edge = ((Float) value).floatValue();
-        sCurEdge = edge;
-        // Only hardware transform properties are touched here -> NO requestLayout, NO Surface resize.
-        float startW = (float) coord.getLayoutParams().width;
-        applyEdge(coord, content, startW, edge);
-    }
-
-    @Override public void onAnimationStart(Animator animation) { }
-
-    @Override
-    public void onAnimationEnd(Animator animation) {
-        if (animation != null && animation == sAnimator) {
-            finishCurrent();
-        }
-    }
-
-    @Override public void onAnimationCancel(Animator animation) { }
-    @Override public void onAnimationRepeat(Animator animation) { }
 
     public static void abort() {
-        View coord = sCoord;
-        View content = sContent;
-        cancelRunning(coord, content);
+        clearGhost();
     }
 
-    private static void cancelRunning(View coord, View content) {
-        ValueAnimator running = sAnimator;
-        sAnimator = null;
-        sCoord = null;
-        sContent = null;
-        if (running != null) {
-            running.cancel();
-        }
-        if (coord != null) {
-            coord.setScaleX(1f);
-        }
-        if (content != null) {
-            content.setTranslationX(0f);
+    /** Snapshot ordinary card View into an overlay ImageView sitting on top of it. */
+    private static void startCardGhost(View content, View coord) {
+        clearGhost();
+        try {
+            int w = content.getWidth();
+            int h = content.getHeight();
+            if (w <= 0 || h <= 0 || !(content.getParent() instanceof ViewGroup)) {
+                return;
+            }
+            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            content.draw(c);
+
+            ImageView img = new ImageView(content.getContext());
+            img.setImageBitmap(bmp);
+            img.setScaleType(ImageView.ScaleType.FIT_XY);
+            ViewGroup parent = (ViewGroup) content.getParent();
+            ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(w, h);
+            int idx = parent.indexOfChild(content);
+            parent.addView(img, idx + 1, lp);
+
+            sGhost = img;
+            sGhostParent = parent;
+
+            final int[] cLoc = new int[2];
+            final int[] pLoc = new int[2];
+            // Position exact in pre-draw after layout using translation only (no extra layout pass).
+            content.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
+                @Override
+                public boolean onPreDraw() {
+                    try {
+                        content.getViewTreeObserver().removeOnPreDrawListener(this);
+                    } catch (Throwable ignored) {
+                    }
+                    if (sGhost != null && sGhost.getParent() != null) {
+                        content.getLocationInWindow(cLoc);
+                        ((View) sGhost.getParent()).getLocationInWindow(pLoc);
+                        sGhost.setTranslationX(cLoc[0] - pLoc[0] - sGhost.getLeft());
+                        sGhost.setTranslationY(cLoc[1] - pLoc[1] - sGhost.getTop());
+                    }
+                    return true;
+                }
+            });
+            content.getLocationInWindow(cLoc);
+            parent.getLocationInWindow(pLoc);
+            img.setTranslationX(cLoc[0] - pLoc[0] - img.getLeft());
+            img.setTranslationY(cLoc[1] - pLoc[1] - img.getTop());
+        } catch (Throwable t) {
+            clearGhost();
         }
     }
 
-    private static void finishCurrent() {
-        View coord = sCoord;
-        View content = sContent;
-        boolean target = sTargetCollapsed;
-        sAnimator = null;
-        sCoord = null;
-        sContent = null;
-        if (coord != null && content != null) {
-            applyStable(content, coord, target);
+    private static void scheduleGhostRelease(final View coord) {
+        final ViewGroup.LayoutParams dummy = null;
+        ValueAnimator poll = ValueAnimator.ofFloat(0f, 1f);
+        poll.setDuration(320L);
+        final int fullW = (coord.getParent() instanceof View) ? ((View) coord.getParent()).getWidth() : 2560;
+        poll.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                if (sGhost == null || sGhost.getParent() == null) {
+                    return;
+                }
+                float t = (Float) animation.getAnimatedValue();
+                if (coord.getWidth() >= fullW - 12 || t >= 0.98f) {
+                    fadeOutGhost();
+                }
+            }
+        });
+        sGhostAnim = poll;
+        poll.start();
+    }
+
+    private static void fadeOutGhost() {
+        final ImageView img = sGhost;
+        if (img == null || img.getParent() == null) {
+            clearGhost();
+            return;
+        }
+        // Detach from polling animator reference before starting fade.
+        ValueAnimator prev = sGhostAnim;
+        sGhostAnim = null;
+        if (prev != null) {
+            prev.cancel();
+        }
+        ValueAnimator fade = ValueAnimator.ofFloat(img.getAlpha(), 0f);
+        fade.setDuration(110L);
+        fade.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
+        fade.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
+            @Override
+            public void onAnimationUpdate(ValueAnimator animation) {
+                img.setAlpha((Float) animation.getAnimatedValue());
+            }
+        });
+        fade.addListener(new android.animation.AnimatorListenerAdapter() {
+            @Override
+            public void onAnimationEnd(android.animation.Animator animation) {
+                if (sGhost == img) {
+                    clearGhost();
+                }
+            }
+        });
+        sGhostAnim = fade;
+        fade.start();
+    }
+
+    private static void clearGhost() {
+        ValueAnimator a = sGhostAnim;
+        sGhostAnim = null;
+        if (a != null) {
+            a.cancel();
+        }
+        ImageView img = sGhost;
+        sGhost = null;
+        if (img != null) {
+            if (img.getParent() instanceof ViewGroup) {
+                ((ViewGroup) img.getParent()).removeView(img);
+            }
+            Object d = img.getDrawable();
+            img.setImageDrawable(null);
+            if (d instanceof android.graphics.drawable.BitmapDrawable) {
+                Bitmap b = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
+                if (b != null && !b.isRecycled()) {
+                    try { b.recycle(); } catch (Throwable ignored) { }
+                }
+            }
         }
     }
 
-    private static void applyStable(View content, View coord, boolean collapse) {
+    private static Object findRepo(Activity act) {
+        if (act == null) {
+            return null;
+        }
+        if (sRepoObj != null && sRepoAct != null && sRepoAct.get() == act) {
+            return sRepoObj;
+        }
+        Object found = bfsFindRepo(act);
+        if (found != null) {
+            sRepoObj = found;
+            sRepoAct = new WeakReference<Activity>(act);
+        }
+        return found;
+    }
+
+    private static Object bfsFindRepo(Object root) {
+        ArrayList<Object> queue = new ArrayList<Object>();
+        ArrayList<Integer> depths = new ArrayList<Integer>();
+        IdentityHashMap<Object, Boolean> seen = new IdentityHashMap<Object, Boolean>();
+        queue.add(root);
+        depths.add(0);
+        seen.put(root, Boolean.TRUE);
+
+        int scanned = 0;
+        for (int i = 0; i < queue.size() && scanned < 4000; i++) {
+            Object obj = queue.get(i);
+            int depth = depths.get(i);
+            if (obj == null || depth > 5) {
+                continue;
+            }
+            scanned++;
+            if (isRepo(obj)) {
+                return obj;
+            }
+            Class<?> cls = obj.getClass();
+            String cn = cls.getName();
+            if (obj instanceof Map) {
+                try {
+                    for (Object v : ((Map<?, ?>) obj).values()) {
+                        enqueue(queue, depths, seen, v, depth + 1);
+                    }
+                } catch (Throwable ignored) {
+                }
+                continue;
+            }
+            if (cls.isArray()) {
+                try {
+                    int len = java.lang.reflect.Array.getLength(obj);
+                    for (int k = 0; k < Math.min(len, 64); k++) {
+                        enqueue(queue, depths, seen, java.lang.reflect.Array.get(obj, k), depth + 1);
+                    }
+                } catch (Throwable ignored) {
+                }
+                continue;
+            }
+            if (cn.startsWith("java.") || cn.startsWith("android.") || cn.startsWith("androidx.") || cn.startsWith("kotlin.")) {
+                continue;
+            }
+            while (cls != null && cls != Object.class) {
+                Field[] fs = cls.getDeclaredFields();
+                for (Field f : fs) {
+                    try {
+                        f.setAccessible(true);
+                        Object val = f.get(obj);
+                        enqueue(queue, depths, seen, val, depth + 1);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                cls = cls.getSuperclass();
+            }
+        }
+        return null;
+    }
+
+    private static void enqueue(ArrayList<Object> queue, ArrayList<Integer> depths, IdentityHashMap<Object, Boolean> seen, Object v, int d) {
+        if (v == null || seen.containsKey(v)) {
+            return;
+        }
+        Class<?> c = v.getClass();
+        if (c.isPrimitive() || v instanceof String || v instanceof Number || v instanceof Boolean) {
+            return;
+        }
+        seen.put(v, Boolean.TRUE);
+        queue.add(v);
+        depths.add(d);
+    }
+
+    private static boolean isRepo(Object obj) {
+        if (obj == null) {
+            return false;
+        }
+        Class<?> c = obj.getClass();
+        while (c != null) {
+            Class<?>[] ifs = c.getInterfaces();
+            for (Class<?> itf : ifs) {
+                if (REPO_IFACE.equals(itf.getName())) {
+                    return true;
+                }
+            }
+            c = c.getSuperclass();
+        }
+        return false;
+    }
+
+    private static void applyStableNow(View content, View coord, boolean collapse) {
         if (content == null || coord == null) {
             return;
         }
@@ -286,8 +329,10 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
             return;
         }
         content.setTranslationX(0f);
+        content.setScaleX(1f);
+        content.setScaleY(1f);
         coord.setScaleX(1f);
-        coord.setPivotX(0f);
+        coord.setScaleY(1f);
         setFloatField(clp, "horizontalBias", 0.5f);
         content.setLayoutParams(clp);
         lp.width = 0;
@@ -314,43 +359,16 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         content.requestLayout();
     }
 
-    private static int stableContentWidth(View content, int fullW) {
-        if (content == null) {
-            return 0;
-        }
-        int w = content.getWidth();
-        if (w > 0 && w < fullW / 2) {
-            return w;
-        }
-        w = content.getMeasuredWidth();
-        if (w > 0 && w < fullW / 2) {
-            return w;
-        }
-        ViewGroup.LayoutParams lp = content.getLayoutParams();
-        if (lp != null && lp.width > 0 && lp.width < fullW / 2) {
-            return lp.width;
-        }
-        // Known HD intro card width is ~375dp (~797px on 340dpi landscape). Used when GONE has 0 measured width.
-        float density = content.getResources().getDisplayMetrics().density;
-        int fallback = Math.round(375f * density);
-        if (fallback < fullW / 2) {
-            return fallback;
-        }
-        return fullW * 3 / 10;
-    }
-
     private static void setIntField(Object target, String name, int value) {
         try {
-            Field field = target.getClass().getField(name);
-            field.setInt(target, value);
+            target.getClass().getField(name).setInt(target, value);
         } catch (Throwable ignored) {
         }
     }
 
     private static void setFloatField(Object target, String name, float value) {
         try {
-            Field field = target.getClass().getField(name);
-            field.setFloat(target, value);
+            target.getClass().getField(name).setFloat(target, value);
         } catch (Throwable ignored) {
         }
     }

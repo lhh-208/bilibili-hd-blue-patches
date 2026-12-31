@@ -144,11 +144,14 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py; do
   "$PY" "scripts/$s"
 done
 
 fi
+# Incremental idempotent ui16/ui17 follow-up patches (also run on already-patched trees)
+"$PY" scripts/apply_ui16_fixes.py
+"$PY" scripts/apply_ui17_fixes.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   echo "== [4/5] Workspace marker verification (30 checks) =="
   T="work/apktool-out"; FAIL=0
@@ -187,6 +190,8 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "21b comment picture icon force show (ui13)" "smali_classes23/com/bilibili/app/comment3/input/e.smali" "hdUi13ForcePicIcon"
   need "21c comment image uploader fallback (ui15)" "smali_classes23/com/bilibili/app/comm/opus/lightpublish/page/comment/reducer/CommentSubmitReducerKt.smali" "HDCommentImageUploader"
   need "21d picture comment request identity (ui15)" "smali_classes8/com/bilibili/okretro/interceptor/DefaultRequestInterceptor.smali" "hdUi15PicIdentity"
+  if grep -qF "hdUi14NativeRepoV5" "scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java" 2>/dev/null; then echo "  ok   21e panel native repo switch (ui16)"; else echo "  MISS 21e panel native repo switch (ui16)" >&2; FAIL=1; fi
+  if grep -qF "hdWinH * 0.8f" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java" 2>/dev/null; then echo "  ok   21f bottom 1/5 seek zone (ui17)"; else echo "  MISS 21f bottom 1/5 seek zone (ui17)" >&2; FAIL=1; fi
   HEX="$(od -An -tx1 -j 36256 -N 8 "$T/lib/arm64-v8a/libbili.so" | tr -d ' \n')"
   if [ "$HEX" = "00008052c0035fd6" ]; then echo "  ok   22 libbili.so anti-exit bytes"; else echo "  MISS 22 libbili.so bytes (got ${HEX})" >&2; FAIL=1; fi
   for d in orig_ui2_backup orig_ui3_backup; do

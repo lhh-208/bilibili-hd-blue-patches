@@ -176,3 +176,9 @@
 - `NavCapsuleBlurView` 300ms ticker 带来空闲约 3fps 重绘（换取滚动实时模糊）。
 - 重签名客户端未登录验证；登录/付费/版权内容线上功能不保证可用。
 - 本 skill 只覆盖 APK 改动复现；讲解视频/录屏/PPT（`video_explainer*`、`video_ops`）不在范围内。
+
+## ui16 / ui17（后续真机反馈补充）
+
+- **ui16（`apply_ui16_fixes.py`）面板切换稳定版**：替代旧 ui14 的容器缩放动画。播放画面位于独立 `SurfaceView` 并由播放器自身视口计算，自绘缩放或逐帧改宽度会互相干扰。本补丁在 `apply_ui15` 之后执行，把 `HDPanelAnimator.setCollapsed` 切到原生屏幕状态仓库 `screenstate/d`（`e()` 全宽沉浸播放、`g()` 半屏两列），视频内容严格等比无拉伸；收起前用普通卡片 View 快照在原位置短暂遮盖并在扩宽后淡出，消除原生先藏卡片后扩宽视频之间 1–2 帧的黑坑闪烁；点全屏按钮去掉 300ms 前置假收起动画直接走原生全屏。幂等标记 `hdUi14NativeRepoV5` / `hdUi14NativeRepoV4`。
+- **ui17（`apply_ui17_fixes.py`）底部 1/5 手势专用于进度条**：横屏（含全宽与全屏播放）下，手指按下起点位于屏幕下方 `1/5`（`y >= 0.8 * 屏高`）时，`HDIntroSwipeHelper` 直接返回 `false`，不扣留事件也不延迟回放，完整交给播放器进度条/seek 逻辑；上方 4/5 区域侧滑拉出/收起简介保持不变。幂等标记 `hdUi17BottomQuarterSeek`（阈值 `0.8f`）。
+- 真机验证：上述两项均已合并到同一蓝版构建（含 ui13 发图入口图标与 ui15 发图上传）并在荣耀 HEY2-W09 平板上实测通过；`reproduce_all.sh` 已接入按序执行与对应 markers。

@@ -1,4 +1,4 @@
-# 改动全集（v1–v9）
+# 改动全集（v1–v9 及后续修复 ui10/ui11）
 
 各轮改动内容与脚本对照（最后一列为原始内部归档章节编号，本仓库未附带归档文件；产物每次构建 MD5 都会变化）：
 
@@ -117,6 +117,21 @@
 - 根因：`HdMineSidebarController` 点击收起时按当前宽度计算 `translationX` 与按钮位移；旋转时 `HDResponsiveUi.applyHomeAndMine` 只把宽度从 220dp 改成 300dp（或反向），没重算位移，仍沿用旧宽度算出的负偏移。
 - 修复：在 `scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java` 的 `applyHomeAndMine` 中识别收起态（toggle 文本为「展开」或负 translationX），按新目标宽度立即重算 `sidebar` 与 `toggle` 的 `translationX`，并注册一次性 `OnLayoutChangeListener` + 350ms 兜底精修；展开态同时保证内容 `paddingLeft` 切换为对应方向目标值（竖屏 280dp / 横屏 324dp）。纯 Java 层改动，只重新编译 Java helper dex 即可生效。
 - 验证：真机横屏(2560×1600)→竖屏(1600×2560)收起→转回横屏，侧栏完全离屏、「展开」按钮位于左缘 x=8..86；展开态旋转后宽度与内容留白恢复正常。
+
+## v10 之后真机修复：ui10 / ui11
+
+### ui10：「我的」页侧栏切出再进入默认展开（`apply_ui10_fixes.py`）
+- 行为：在「我的」页点收起或左滑收起后，切到底部其它页再切回（hide/show、ViewPager 切换、Fragment 重新 onResume）时自动展开回卡片态（恢复卡片位置、按钮文案「收起」与右侧内容左边距）。
+- 实现：`HdMineSidebarController` 追加 `hdUi10ExpandIfCollapsed()`（只在收起态 `c=true` 时调用原 `onClick` 展开，已展开时不动）；`HdMineFragment` 持控制器引用并在 `onResume` / `onHiddenChanged(false)` / `setUserVisibleHint(true)` 中调用 `hdUi10ResetSidebarOnEnter()`（带 `!isHidden()`）。
+- 幂等：`hdUi10ExpandIfCollapsed` / `hdUi10ResetSidebarOnEnter` 标记检测；首次运行备份到 `work/orig_ui10_backup/`。
+
+### ui11：竖屏隐私弹窗尺寸 + 播放页手势范围 + 非全屏长按 2x 加速（`apply_ui11_fixes.py` + `HDIntroSwipeHelper.java`）
+1. **首次安装用户协议弹窗竖屏被挤成 90px 宽**：`res/layout/bili_app_dialog_user_protocol.xml` 内层 `LinearLayout` 左右固定 `150dp` margin，竖屏弹窗窗口约 383dp 时正文列只剩 ~90px。改为 `@dimen/bili_user_protocol_dialog_margin_h`：`values/dimens.xml` 默认 `150.0dp`（横屏不变）、`values-port/dimens.xml` `24.0dp`。真机竖屏实测正文列约 600px，标题/正文/协议链接/「同意并继续」排版正常；横屏保持原样。
+2. **播放页滑动唤出简介只有屏幕右侧 20% 生效**：旧 `HDIntroPanelSwipeHelper` 收起态只跟踪 `downX > 0.8×width`。新增 Java helper `tv.danmaku.bilibilihd.ui.HDIntroSwipeHelper`（`HDUnitedBizDetailsActivity.dispatchTouchEvent` 钩子改调它，替换 smali helper 的调用）：
+   - 收起态 / 全屏：视频播放区域内任意位置左滑均可唤出简介（不再限右侧 20%）；
+   - 展开态：仅视频区（`content_container` 简介卡片左侧）可右滑收起；简介卡片内触摸仍归卡片自身（滚动 / 切 Tab）；
+   - 方向判定（8dp 方向阈值、32dp 触发阈值）与旧实现一致；展开态左滑、收起态右滑仍交还播放器。
+3. **非全屏播放无法长按视频加速（2x）**：旧实现把视频区 DOWN/MOVE 扣留到松手才回放，播放器手势层收不到连续 DOWN，无法计时长按。新实现在 DOWN 后 150ms 内未判定方向时，把已扣留事件按原序回放给播放器（之后直接透传），长按计时恢复正常。真机非全屏（简介展开态）长按视频约 1 秒出现「▶▶ 倍速播放中」。
 
 ## 已知残留与边界（v9 之后）
 

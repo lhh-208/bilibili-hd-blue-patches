@@ -144,12 +144,13 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py; do
   "$PY" "scripts/$s"
 done
 
+fi
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (26 checks) =="
+  echo "== [4/5] Workspace marker verification (29 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -165,7 +166,10 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "8 home tab shadow color (ui2)" "res/values/colors.xml" "bili_tab_shadow_start"
   need "9 orientation helper (ui3+ui4)" "smali_classes16/tv/danmaku/bilibilihd/ui/HDUiOrientationHelper.smali" "HDResponsiveUi;->onConfigChanged"
   need "10 intro panel swipe helper (ui3+ui8)" "smali_classes9/com/bilibili/ship/theseus/hd/detail/HDIntroPanelSwipeHelper.smali" "isPanelExpandedForSwipe"
-  need "11 detail activity swipe entry (ui3)" "smali_classes9/com/bilibili/ship/theseus/hd/detail/HDUnitedBizDetailsActivity.smali" "HDIntroPanelSwipeHelper"
+  need "11 detail activity swipe entry (ui3+ui11)" "smali_classes9/com/bilibili/ship/theseus/hd/detail/HDUnitedBizDetailsActivity.smali" "HDIntroSwipeHelper"
+  need "11b privacy dialog portrait margin (ui11)" "res/values-port/dimens.xml" "bili_user_protocol_dialog_margin_h"
+  need "11c privacy dialog dimen ref (ui11)" "res/layout/bili_app_dialog_user_protocol.xml" "@dimen/bili_user_protocol_dialog_margin_h"
+  need "11d mine sidebar default expand on re-entry (ui10)" "smali_classes16/tv/danmaku/bilibilihd/ui/main/mine/HdMineSidebarController.smali" "hdUi10ExpandIfCollapsed"
   need "12 live drawer gesture (ui4)" "smali_classes4/com/bilibili/bililive/room/ui/roomv3/LiveRoomActivityV3.smali" "HDLiveRecommendSwipeHelper;->onTouch"
   need "13 live host state hook (ui5)" "smali_classes4/com/bilibili/bililive/room/ui/roomv3/LiveRoomActivityV3.smali" "HDLiveRecommendSwipeHelper;->onHostState"
   need "14 WebView Mobile UA (ui4)" "smali_classes6/com/bilibili/lib/biliweb/j.smali" "withMobileUa"
@@ -189,7 +193,6 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" = "1" ]; then
     die "Existing work/apktool-out failed marker verification (partially patched or modified). Re-run with REDECODE=1 to rebuild cleanly from the original APK."
   fi
-fi
 fi
 
 if [ "${SKIP_BUILD:-0}" = "1" ]; then echo "[repro] SKIP_BUILD=1: patching done, build skipped"; exit 0; fi

@@ -144,7 +144,7 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py; do
   "$PY" "scripts/$s"
 done
 
@@ -184,6 +184,9 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "19 dynamic rebind (ui9)" "smali_classes5/com/bilibili/bplus/followinglist/home/DynamicHomeTabFragment.smali" "HDResponsiveUi;->bindDynamic"
   need "20 unlock landscape orientation (ui3)" "AndroidManifest.xml" "screenOrientation=\"fullUser\""
   need "21 rotation configChanges (ui3)" "AndroidManifest.xml" "uiMode|orientation|screenSize"
+  need "21b comment picture icon force show (ui13)" "smali_classes23/com/bilibili/app/comment3/input/e.smali" "hdUi13ForcePicIcon"
+  need "21c comment image uploader fallback (ui15)" "smali_classes23/com/bilibili/app/comm/opus/lightpublish/page/comment/reducer/CommentSubmitReducerKt.smali" "HDCommentImageUploader"
+  need "21d picture comment request identity (ui15)" "smali_classes8/com/bilibili/okretro/interceptor/DefaultRequestInterceptor.smali" "hdUi15PicIdentity"
   HEX="$(od -An -tx1 -j 36256 -N 8 "$T/lib/arm64-v8a/libbili.so" | tr -d ' \n')"
   if [ "$HEX" = "00008052c0035fd6" ]; then echo "  ok   22 libbili.so anti-exit bytes"; else echo "  MISS 22 libbili.so bytes (got ${HEX})" >&2; FAIL=1; fi
   for d in orig_ui2_backup orig_ui3_backup; do

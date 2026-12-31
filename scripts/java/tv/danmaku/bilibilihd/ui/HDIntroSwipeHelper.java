@@ -202,7 +202,7 @@ public final class HDIntroSwipeHelper {
             } catch (Throwable t) {
                 return false;
             }
-            slop = 32f * density;
+            slop = 18f * density; // hdUi14SmoothPanel
             dirSlop = 8f * density;
 
             boolean eligible;

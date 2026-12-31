@@ -150,6 +150,24 @@
   - **诊断日志**：`HDIntroSwipeHelper` / `HDPlayerPortraitHelper` 增加 `HDResponsiveUi.dbg(...)`（`swipe down …` / `onPanelSwipe … fullscreen=…` / `fs state=…` / `panel reveal from fullscreen`），仅在 `setprop log.tag.ui4dbg DEBUG` 时输出，默认 INFO 静默。
   - **真机验证**（HEY2-W09，2560×1600 横屏，`out/iBiliPlayer-bilibili-blue-signed.apk` MD5 `a624fe3854d0189379f9d08db31c0657`、134,760,656 字节、25 dex、v1/v2/v3 true、30 markers 全过）：路径 B（右滑收起 → 点屏幕唤出控制栏 → 点放大进全屏 → 全屏左滑）日志 `onPanelSwipe collapse=false offscreen=false fullscreen=true` → `panel reveal from fullscreen` → `fs state=false pending=true` → `fullscreen exit: restore standard expanded panel`，恢复半屏展开（不再闪退）；路径 A（展开态点放大 → 面板滑出动画 → 全屏 → 左滑唤出）同样正常；收起/展开宽度动画录屏抽帧确认逐帧渐进。
 
+### ui13：评论编辑器发图片图标恢复（`apply_ui13_fixes.py`）
+- 根因：gRPC SubjectDescription 在 `mobi_app=android_hd` 下对任意 build 统一下发 `input.editorIconConfig.uploadPictureIconState = HIDE(3)`；`comment3/input/e.smali` 的 `k()`（ICommentLightPublishConfig 的 pictureIconState）据此返回 `IconState.HIDE`，CommentLightPublishDialog 构建工具栏时跳过图片图标。
+- 修复：`k()` 直接返回 `IconState.ENABLE`（方法体标记 `hdUi13ForcePicIcon`，首次备份 `work/orig_ui13_backup/`）；不动评论总开关（input.disabled）与其他图标状态。
+- 真机验证：评论编辑器工具栏图片/相册图标恢复显示（证据截图 `out/ui13_comment_pic_restored.png`）。
+
+### ui14：简介面板滑出/收起动画改为硬件变换（`apply_ui14_fixes.py`）
+- 问题：手势拉出/收起简介卡片先慢后快、一顿一顿掉帧（gfxinfo 实测 Slow UI thread 494、中位帧 42ms；根因是 `HDPanelAnimator` 每帧改 `coordinator_layout` 的 LayoutParams.width，触发整树 measure/layout 与 Surface resize）。
+- 修复：动画开始一次性设好布局，动画期间只更新硬件层属性 `coord.setScaleX`（pivotX=0）与 `content.setTranslationX`，结束 `scaleX=1`/`translationX=0` 无缝复原；`HDIntroSwipeHelper` 触发阈值 `slop` 32dp→18dp。脚本直接写入 `scripts/java/.../HDPanelAnimator.java` 与 `HDIntroSwipeHelper.java`（标记 `hdUi14SmoothPanel`，备份 `work/orig_ui14_backup/`）。
+- 真机验证：gfxinfo 中位帧耗时 42ms→9ms、Missed Vsync 25→0、95 分位 53ms→29ms；展开/收起末态布局坐标与原版一致、零崩溃。
+
+### ui15：评论发图片「选图能选，但只发出文字 / 提示不支持发送图片」（`apply_ui15_fixes.py` + `HDCommentImageUploader`）
+- **根因 1（图片被静默丢弃）**：`CommentSubmitReducerKt.uploadImages()` 通过 `BLRouter.get(com.bilibili.following.e.class, "following")` 取图片上传服务，HD 包里没有任何 `com.bilibili.following.e` 的实现类/注册（手机版由 following 模块提供）→ 返回 null → uploadImages 返回 null → 图片列表为空，只发出文字（真机日志无任何上传请求，评论却发送成功）。
+- **根因 2（补上传后服务端拒绝）**：`DefaultRequestInterceptor.addCommonParam()` 给所有请求统一塞入 `mobi_app=android_hd`（以及 HD appkey/build）；补上上传后 `/x/v2/reply/add` 被服务端以 `不支持发送图片` 拒绝（该文案不在 APK 资源里，来自 `BiliApiException.message`，`PublisherReducer$handlePublishError` 将其 Toast 出来并退出编辑器）。另实测：把 appkey 也改成手机版会因 HD 的 access_key 与 android appkey 不匹配被判 -663「鉴权失败，请联系账号组」。
+- **修复**：
+  - 新增 Java helper `tv.danmaku.bilibilihd.ui.HDCommentImageUploader`：`ensure(service)` 在 BLRouter 返回 null 时用动态代理实现 `com.bilibili.following.e`：`a(r, ctx, ignoreWatermark, cont)` 把 content:// / file:// 选图 URI 复制到缓存文件；`b(file, ctx, index, ignoreWatermark, cont)` 调应用内已有的 `com.bilibili.bplus.followingcard.net.c.W` → `/x/dynamic/feed/draw/upload_bfs`（参数与包内 ImageUploader 一致：biz=draw、category=daily、pos=index、access_key），结果包装为 `com.bilibili.following.r(url,width,height,size,mime)` 返回给 FollowingPublishKt（调试日志走 `ui4dbg`）。`apply_ui15_fixes.py` 在 `CommentSubmitReducerKt.uploadImages()` 取完 BLRouter 服务后插入 `HDCommentImageUploader.ensure(Object)` 调用。
+  - `DefaultRequestInterceptor.addCommonParam()` 末尾：当参数 Map 同时含 `pictures` 与 `oid`（带图评论 `/x/v2/reply/add` 请求）时，把 `mobi_app` 改为 `android`、`build` 改为 `8000000`，**保留 HD appkey**（access_key 与 `LibBili.signQuery` 签名保持匹配）；普通文字评论/其它请求不受影响。
+- **真机验证**（HEY2-W09，2560×1600）：选图→输入文字→发布，日志 `image uploader: ok PublishImageItem(input=true, filePath=http://i0.hdslb.com/bfs/new_dyn/....png, width=2560, height=1600, size=866.6, id=image/png)` → `/x/v2/reply/add` 返回 `biz_code=0` → Toast「发送成功」；评论列表顶部出现新评论（文字 + 图片），评论数 120→121。
+
 ## 已知残留与边界（v9 之后）
 
 - 在线下发的图片/广告/封面不会改色；744 个含粉色板的索引 PNG 只改了 5 个品牌相关；Compose 错误红保留；smali 零散 hardcode 粉未逐一处理（个别隐藏入口可能仍见粉色）。

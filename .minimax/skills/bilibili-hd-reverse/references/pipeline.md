@@ -86,6 +86,9 @@ python3 scripts/apply_ui9_fixes.py   # v9：动态页注入 HDResponsiveUi.bindD
 python3 scripts/apply_ui10_fixes.py  # ui10：「我的」页侧栏切出再进入默认展开
 python3 scripts/apply_ui11_fixes.py  # ui11：竖屏隐私弹窗边距 + 播放页手势改走 HDIntroSwipeHelper + 非全屏长按 2x
 python3 scripts/apply_ui12_fixes.py  # ui12：全屏按钮滑出动画 + 修复滑动收起后点全屏按钮卡死 + 收起/展开宽度逐帧动画 + 全屏左滑唤出修复
+python3 scripts/apply_ui13_fixes.py  # ui13：评论编辑器发图片图标强制显示（k() 直接返回 ENABLE）
+python3 scripts/apply_ui14_fixes.py  # ui14：简介卡片滑出/收起动画改硬件变换（scaleX + translationX，不再逐帧重排），slop 32dp→18dp
+python3 scripts/apply_ui15_fixes.py  # ui15：评论发图上传回退代理（HDCommentImageUploader）+ 带图评论请求 mobi_app/build 改写
 ```
 
 **[4] 标记校验**：`reproduce_all.sh` 自动跑；手工清单见 §4。
@@ -110,7 +113,7 @@ bash scripts/build_apk.sh
 - **ui2 阈值片段已修**：`apply_ui2_fixes.py` 的 `issue1()` 原来写死 `const/16 v4, 0x3 → const/16 v4, 0x64`，这个 `const/16` 只在「曾被 ui2 通用循环改过的历史树」上存在，全新解码是 `const/4 v4, 0x3`，会直接 `FAIL 找不到待替换片段`。现已改为 `const/4 v4, 0x3 → const/16 v4, 0x64`，对原始树和已补丁树都幂等（工作区 `scripts/` 与 skill 内副本一致）。
 - `build_apk.sh` 每次清空 `work/java-build` 重编并注入一个 `classes(N+1).dex`；重复构建不会重复注入旧 dex（它只往本次 unsigned APK 里加一份）。
 
-## 4. 工作树标记校验（`[4/5]`，30 项）
+## 4. 工作树标记校验（`[4/5]`，33 项）
 
 路径都相对 `work/apktool-out/`，关键词用 `grep -qF`：
 
@@ -144,6 +147,9 @@ bash scripts/build_apk.sh
 | 19 | 动态页绑定重排（ui9） | `smali_classes5/com/bilibili/bplus/followinglist/home/DynamicHomeTabFragment.smali` | `HDResponsiveUi;->bindDynamic` |
 | 20 | 解除横屏锁定（ui3） | `AndroidManifest.xml` | `screenOrientation="fullUser"` |
 | 21 | 旋转不重建（ui3） | `AndroidManifest.xml` | `uiMode|orientation|screenSize` |
+| 21b | 评论发图图标强制显示（ui13） | `smali_classes23/com/bilibili/app/comment3/input/e.smali` | `hdUi13ForcePicIcon` |
+| 21c | 评论图片上传回退（ui15） | `smali_classes23/com/bilibili/app/comm/opus/lightpublish/page/comment/reducer/CommentSubmitReducerKt.smali` | `HDCommentImageUploader` |
+| 21d | 带图评论请求身份改写（ui15） | `smali_classes8/com/bilibili/okretro/interceptor/DefaultRequestInterceptor.smali` | `hdUi15PicIdentity` |
 | 22 | libbili.so 防退出补丁 | `lib/arm64-v8a/libbili.so` | `od -An -tx1 -j 36256 -N 8` = `00008052c0035fd6` |
 | 23 | 备份目录 | `work/orig_ui2_backup`、`work/orig_ui3_backup` | 目录存在 |
 
@@ -160,7 +166,7 @@ unzip -l out/iBiliPlayer-bilibili-blue-signed.apk | grep classes25.dex
 # 应有 tv.danmaku.bilibilihd / versionCode 2001100 / versionName 2.0.1
 ```
 
-**成功判据：** 30 项 markers 全部 `ok`（打印 31 行 ok）；`apksigner` 的 v1/v2/v3 均为 `true`；APK 内 25 个 dex 且含 `classes25.dex`（约 57 KB，注入的 Java helper dex）；`aapt2 dump badging` 显示包名 `tv.danmaku.bilibilihd`、versionCode `2001100`、versionName `2.0.1`。**MD5 不作相等判据**（zip 时间戳/签名差异导致每次构建 MD5 不同，实测两次分别为 `8ad8f073…`、`ceaaceec…`，字节数同为 134,756,560）。
+**成功判据：** 33 项 markers 全部 `ok`；`apksigner` 的 v1/v2/v3 均为 `true`；APK 内 25 个 dex 且含 `classes25.dex`（约 57 KB，注入的 Java helper dex）；`aapt2 dump badging` 显示包名 `tv.danmaku.bilibilihd`、versionCode `2001100`、versionName `2.0.1`。**MD5 不作相等判据**（zip 时间戳/签名差异导致每次构建 MD5 不同，实测两次分别为 `8ad8f073…`、`ceaaceec…`，字节数同为 134,756,560）。
 
 **关于重跑：** `reproduce_all.sh` 识别到工作树已完整打过 ui9 补丁时，只复验 markers 并重跑 `build_apk.sh`（适合改了 Java 后重出包）；若工作树被半途中断或单独重跑某个 `apply_ui*.py` 污染，会中止并提示用 `REDECODE=1` 全新解码重跑。
 
@@ -191,10 +197,10 @@ adb shell settings put global log.tag.ui4dbg INFO
 | `adb install` 报签名冲突 | 官方版仍在 / 旧自签包 | `adb uninstall tv.danmaku.bilibilihd` 再装 |
 | Honor 平板安装弹「开启安全模式」 | 系统安全模式防诈拦截 | 依次点「继续」→ 勾选授权 →「继续安装」→ 弹窗里点「取消」；**不要点「安装新版本」**（会跳应用市场装官方包） |
 | 接口/登录不可用 | 重签名绕过官方校验 | 说明已知限制，不属于补丁失败 |
-| 不同次构建产物 MD5 不同但 30 项 markers 全 ok | zip 时间戳/签名差异使 MD5 每次浮动 | 以 markers + 验签 + dex 数为准，不要判失败 |
+| 不同次构建产物 MD5 不同但 33 项 markers 全 ok | zip 时间戳/签名差异使 MD5 每次浮动 | 以 markers + 验签 + dex 数为准，不要判失败 |
 | markers 缺 17b/17c/17d | 单独重跑过 `apply_ui2_fixes.py` 或树状态不完整 | `REDECODE=1 bash scripts/reproduce_all.sh <apk>` 全新解码全量重跑 |
 
 ## 8. 仓库内参考资料
 
 - `docs/CHANGES.md`（skill 内 `references/changes.md`）：逐轮根因、改动文件与验证要点。
-- `scripts/reproduce_all.sh`：一键预检、解码、补丁顺序与 30 项 markers 校验的唯一编排入口。
+- `scripts/reproduce_all.sh`：一键预检、解码、补丁顺序与 33 项 markers 校验的唯一编排入口。

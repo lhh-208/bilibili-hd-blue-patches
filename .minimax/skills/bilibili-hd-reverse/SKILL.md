@@ -32,17 +32,17 @@ description: |
    `bash <skill目录>/scripts/reproduce_all.sh /path/to/iBiliPlayer-bili.apk`
    工作区已有脚本时也可 `bash scripts/reproduce_all.sh <apk>`。常用开关：`SKIP_BUILD=1` 只打补丁不打包；`REDECODE=1` 强制删掉 `work/apktool-out` 重新解码；`WORKSPACE=` 指定工作区。
    顺序不能换：`ui4` 依赖 `ui2`/`capsule`/`ui3` 改过的布局与 smali；`ui6`/`ui8` 在 `ui3`/`ui4` 生成的 `HDIntroPanelSwipeHelper.smali` 等文件上继续改；`ui9` 依赖 `ui2–ui8` 之后的 `HDResponsiveUi.java` 与 `DynamicHomeTabFragment.smali`。手工分步命令见 `references/pipeline.md`。
-2. **看脚本输出**：每个脚本打印 `PATCHED / APPLIED / already applied / SKIP`；`[4/5]` 步核对 26 个关键 marker（对应输出 27 行 `ok`（其中备份目录那项打印两行）），全部 `ok` 才继续；`build_apk.sh` 末尾应出现 `Verifies`、`Verified using v1/v2/v3 scheme … true`、`MD5 (…) = …`。
+2. **看脚本输出**：每个脚本打印 `PATCHED / APPLIED / already applied / SKIP`；`[4/5]` 步核对 33 个关键 marker（输出全部 `ok`），全部 `ok` 才继续；`build_apk.sh` 末尾应出现 `Verifies`、`Verified using v1/v2/v3 scheme … true`、`MD5 (…) = …`。
 3. **独立复核**（不信脚本自述，跑 `references/pipeline.md`「校验」一节的命令）：marker grep 清单、`apksigner verify --verbose`、`unzip -l … | grep classes25.dex`、`aapt2 dump badging`（包名 / 版本号未变）。
 4. **真机冒烟**（有 adb 设备时；命令见 `references/pipeline.md`「真机」）：卸载官方版 → 安装 → 冷启动存活 60 秒 → 按 12 处改动逐项检查（见 `references/changes.md`）→ `logcat -d -b crash` 为空。
-5. **汇报**：APK 路径、字节数、MD5、验签方案结果、`classes.dex…classes25.dex` 数量、30 个 markers 通过情况。判据是 markers 全 ok + v1/v2/v3 全 `true` + 25 个 dex（含 约 58–60 KB 的 `classes25.dex`）+ 字节数 134,756,560；不同次构建 MD5 实测会变（`8ad8f073…`、`ceaaceec…`，推测因 zip 时间戳/签名随机性，未深究），且全新复现比 v9 归档 `aa6bb2f3…` 多恢复 3 处 ui3 改动（见 `references/pipeline.md` §5），不要把 MD5 不一致当失败。
+5. **汇报**：APK 路径、字节数、MD5、验签方案结果、`classes.dex…classes25.dex` 数量、33 个 markers 通过情况。判据是 markers 全 ok + v1/v2/v3 全 `true` + 25 个 dex（含 约 58–60 KB 的 `classes25.dex`）+ 字节数 134,756,560；不同次构建 MD5 实测会变（`8ad8f073…`、`ceaaceec…`，推测因 zip 时间戳/签名随机性，未深究），且全新复现比 v9 归档 `aa6bb2f3…` 多恢复 3 处 ui3 改动（见 `references/pipeline.md` §5），不要把 MD5 不一致当失败。
 
 ## Output contract
 
 - `<ws>/work/apktool-out/`：打完 v1–v9 全部补丁的 apktool 工程（可继续迭代）
 - `<ws>/out/iBiliPlayer-bilibili-blue-signed.apk`（另有 `-unsigned.apk`、`-aligned.apk`）
-- 汇报必须包含：MD5、字节数、`apksigner` 校验的方案、dex 数（到 `classes25.dex`）、30 个 markers 结果；未做真机验证时明确写「未在设备上验证」。
-- 每次构建的 zip 时间戳/签名不同，最终 APK 的 MD5 会变化；只要 26 项 markers 全 ok、验签 v1/v2/v3 全 true、dex 数 25，即为成功。不要修改源 APK。
+- 汇报必须包含：MD5、字节数、`apksigner` 校验的方案、dex 数（到 `classes25.dex`）、33 个 markers 结果；未做真机验证时明确写「未在设备上验证」。
+- 每次构建的 zip 时间戳/签名不同，最终 APK 的 MD5 会变化；只要 33 项 markers 全 ok、验签 v1/v2/v3 全 true、dex 数 25，即为成功。不要修改源 APK。
 - 用户要**新增改动**时：不改已有脚本；新建 `scripts/apply_uiN_fixes.py`（幂等、带 `MARK` 或重复执行可跳过），追加到顺序末尾再 `bash scripts/build_apk.sh`，并在 `references/changes.md` 末尾补一节。
 - 不要修改用户提供的源 APK 或 skill 自带的补丁脚本（除非用户明确要求改）。
 
@@ -53,12 +53,12 @@ description: |
 - **`patch_libbili.py` 断言 `orig bytes` 不匹配**：`libbili.so` 已打过补丁或不是基准包。从新解码重来且只跑一次；该补丁是重签包能存活的前提。
 - **`javac` / `d8` / `android.jar` 报错**：`build_apk.sh` 会自动探测 `ANDROID_SDK_ROOT`/`ANDROID_HOME`、`build-tools`（36.1.0 优先，否则最新）和 `platforms`（36/35 优先），也可用 `ANDROID_SDK_ROOT`、`BUILD_TOOLS_DIR`、`JAVAC`、`ANDROID_JAR` 环境变量覆盖；先用预检确认路径齐全。
 - **重签包装不上**（签名不一致 / `INSTALL_FAILED_UPDATE_INCOMPATIBLE`）：`adb uninstall tv.danmaku.bilibilihd` 后再装；Honor 平板安装器有安全模式弹窗，注意事项见 `references/pipeline.md`。
-- **重跑与已打补丁的树**：`apply_ui2_fixes.py` 会重写与 ui3 共享的 3 个 smali，`apply_ui3_fixes.py` 的部分 Manifest 断言在 ui4 之后不支持二次运行，所以**不要在已打完补丁的树上单独乱序重跑 `apply_*.py`**。`reproduce_all.sh` 的行为：若检测到树已完整打过补丁（ui9 标记存在且 libbili 已改），只复验 26 项 markers 后直接重新打包签名（适合改了 Java 后重出包）；若树是半残/乱序状态会中止并提示 `REDECODE=1` 全新解码重跑。`recolor.py` 每次运行会重写本地的 `work/recolor-report.json`，属正常。
+- **重跑与已打补丁的树**：`apply_ui2_fixes.py` 会重写与 ui3 共享的 3 个 smali，`apply_ui3_fixes.py` 的部分 Manifest 断言在 ui4 之后不支持二次运行，所以**不要在已打完补丁的树上单独乱序重跑 `apply_*.py`**。`reproduce_all.sh` 的行为：若检测到树已完整打过补丁（ui9 标记存在且 libbili 已改），只复验 33 项 markers 后直接重新打包签名（适合改了 Java 后重出包）；若树是半残/乱序状态会中止并提示 `REDECODE=1` 全新解码重跑。`recolor.py` 每次运行会重写本地的 `work/recolor-report.json`，属正常。
 - **markers 有缺失**：逐项查对应脚本是否执行、顺序是否对；若缺的是 17b/17c/17d（`mineContentPadDp` / `LiveHomeFragment` 的 `isPortrait` / `$f` 的 `isPortraitApp`），就是因为 ui2 被单独重跑过而没重跑 ui3。不要绕过校验宣称完成。
 
 ## Examples
 
-- `bash .minimax/skills/bilibili-hd-reverse/scripts/reproduce_all.sh ~/Downloads/iBiliPlayer-bili.apk` → 26 项检查全 `ok`、`Verified using v1/v2/v3 scheme … true`、dex 数 25；字节数约 134,756,560（MD5 每次构建浮动）。
+- `bash .minimax/skills/bilibili-hd-reverse/scripts/reproduce_all.sh ~/Downloads/iBiliPlayer-bili.apk` → 33 项检查全 `ok`、`Verified using v1/v2/v3 scheme … true`、dex 数 25；字节数约 134,756,560（MD5 每次构建浮动）。
 - 用户只要「胶囊导航那部分」：仍按全序从原版跑（或基于已跑完的 `work/apktool-out` 重跑 `bash scripts/build_apk.sh`）；胶囊与 `ui2–ui9` 共用 `bili_app_fragment_main_hd.xml`、`HDResponsiveUi` 等文件，单独跑某一脚本会破坏后续匹配。
 
 ## Windows (win32) platform notes

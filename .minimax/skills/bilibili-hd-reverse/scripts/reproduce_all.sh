@@ -144,13 +144,13 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py; do
   "$PY" "scripts/$s"
 done
 
 fi
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (29 checks) =="
+  echo "== [4/5] Workspace marker verification (30 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -175,6 +175,7 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "14 WebView Mobile UA (ui4)" "smali_classes6/com/bilibili/lib/biliweb/j.smali" "withMobileUa"
   need "15 mine sidebar gesture (ui5)" "smali_classes16/tv/danmaku/bili/MainActivityV2.smali" "HDMineSidebarSwipeHelper"
   need "16 fullscreen button landscape (ui6)" "smali_classes23/com/bilibili/app/gemini/player/widget/story/GeminiPlayerFullscreenWidget.smali" "onPlayerFullscreenClick"
+  need "16b fullscreen click wrapper (ui12)" "smali_classes23/com/bilibili/app/gemini/player/widget/story/GeminiPlayerFullscreenWidget.smali" "hdClickImpl"
   need "17 exit fullscreen restore (ui6)" "smali_classes9/nq1/a.smali" "onScreenStateFullscreen"
   need "17b mine sidebar pad by orientation (ui3)" "smali_classes16/tv/danmaku/bilibilihd/ui/main/mine/HdMineSidebarController.smali" "mineContentPadDp"
   need "17c live home portrait 3-col (ui3)" "smali_classes4/com/bilibili/bililive/videoliveplayer/ui/live/home/LiveHomeFragment.smali" "HDUiOrientationHelper;->isPortrait"

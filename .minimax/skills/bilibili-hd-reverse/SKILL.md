@@ -35,13 +35,13 @@ description: |
 2. **看脚本输出**：每个脚本打印 `PATCHED / APPLIED / already applied / SKIP`；`[4/5]` 步核对 26 个关键 marker（对应输出 27 行 `ok`（其中备份目录那项打印两行）），全部 `ok` 才继续；`build_apk.sh` 末尾应出现 `Verifies`、`Verified using v1/v2/v3 scheme … true`、`MD5 (…) = …`。
 3. **独立复核**（不信脚本自述，跑 `references/pipeline.md`「校验」一节的命令）：marker grep 清单、`apksigner verify --verbose`、`unzip -l … | grep classes25.dex`、`aapt2 dump badging`（包名 / 版本号未变）。
 4. **真机冒烟**（有 adb 设备时；命令见 `references/pipeline.md`「真机」）：卸载官方版 → 安装 → 冷启动存活 60 秒 → 按 12 处改动逐项检查（见 `references/changes.md`）→ `logcat -d -b crash` 为空。
-5. **汇报**：APK 路径、字节数、MD5、验签方案结果、`classes.dex…classes25.dex` 数量、29 个 markers 通过情况。判据是 markers 全 ok + v1/v2/v3 全 `true` + 25 个 dex（含 约 58–60 KB 的 `classes25.dex`）+ 字节数 134,756,560；不同次构建 MD5 实测会变（`8ad8f073…`、`ceaaceec…`，推测因 zip 时间戳/签名随机性，未深究），且全新复现比 v9 归档 `aa6bb2f3…` 多恢复 3 处 ui3 改动（见 `references/pipeline.md` §5），不要把 MD5 不一致当失败。
+5. **汇报**：APK 路径、字节数、MD5、验签方案结果、`classes.dex…classes25.dex` 数量、30 个 markers 通过情况。判据是 markers 全 ok + v1/v2/v3 全 `true` + 25 个 dex（含 约 58–60 KB 的 `classes25.dex`）+ 字节数 134,756,560；不同次构建 MD5 实测会变（`8ad8f073…`、`ceaaceec…`，推测因 zip 时间戳/签名随机性，未深究），且全新复现比 v9 归档 `aa6bb2f3…` 多恢复 3 处 ui3 改动（见 `references/pipeline.md` §5），不要把 MD5 不一致当失败。
 
 ## Output contract
 
 - `<ws>/work/apktool-out/`：打完 v1–v9 全部补丁的 apktool 工程（可继续迭代）
 - `<ws>/out/iBiliPlayer-bilibili-blue-signed.apk`（另有 `-unsigned.apk`、`-aligned.apk`）
-- 汇报必须包含：MD5、字节数、`apksigner` 校验的方案、dex 数（到 `classes25.dex`）、29 个 markers 结果；未做真机验证时明确写「未在设备上验证」。
+- 汇报必须包含：MD5、字节数、`apksigner` 校验的方案、dex 数（到 `classes25.dex`）、30 个 markers 结果；未做真机验证时明确写「未在设备上验证」。
 - 每次构建的 zip 时间戳/签名不同，最终 APK 的 MD5 会变化；只要 26 项 markers 全 ok、验签 v1/v2/v3 全 true、dex 数 25，即为成功。不要修改源 APK。
 - 用户要**新增改动**时：不改已有脚本；新建 `scripts/apply_uiN_fixes.py`（幂等、带 `MARK` 或重复执行可跳过），追加到顺序末尾再 `bash scripts/build_apk.sh`，并在 `references/changes.md` 末尾补一节。
 - 不要修改用户提供的源 APK 或 skill 自带的补丁脚本（除非用户明确要求改）。

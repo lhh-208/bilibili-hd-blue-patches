@@ -212,6 +212,12 @@ public final class HDPlayerPortraitHelper {
 
     /** Called by the screen state repository before it publishes the new ScreenState. */
     public static void onScreenStateFullscreen(boolean fullscreen) {
+        if (!fullscreen) {
+            try {
+                restorePanelLayoutAfterFullscreen();
+            } catch (Throwable ignored) {
+            }
+        }
         if (fullscreen || !sForcedFullscreenLandscape) {
             return;
         }
@@ -262,6 +268,98 @@ public final class HDPlayerPortraitHelper {
                 }
             }, 450L);
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean sFullscreenDeferPending;
+
+    /**
+     * Entry point from the GeminiPlayerFullscreenWidget.onClick wrapper (ui12).
+     * Returns true when the click is deferred (panel collapse animation is running; the original
+     * click is replayed after it finishes), false to run the original onClick immediately.
+     */
+    public static boolean interceptFullscreenClick(View widget) {
+        try {
+            if (widget == null) {
+                return false;
+            }
+            Activity a = findActivity(widget.getContext());
+            if (a == null) {
+                a = sPlayerActivity != null ? sPlayerActivity.get() : null;
+            }
+            if (a == null || a.isFinishing()) {
+                return false;
+            }
+            sPlayerActivity = new WeakReference<Activity>(a);
+            if (isVerticalVideo(widget)) {
+                HDResponsiveUi.dbg("fs click vertical video, keep mode");
+                return false;
+            }
+            if (isActivityPortrait(a)) {
+                return false;
+            }
+            sForcedFullscreenLandscape = false;
+            final View content = a.findViewById(ID_CONTENT);
+            final View coord = a.findViewById(ID_COORD);
+            if (content == null || coord == null) {
+                return false;
+            }
+            boolean expanded = content.getVisibility() == View.VISIBLE;
+            if (!expanded) {
+                // The panel was collapsed with our swipe gesture: restore the app's standard
+                // expanded layout before the app switches to fullscreen, so exiting fullscreen
+                // restores a consistent half-screen layout afterwards.
+                HDResponsiveUi.dbg("fs click collapsed: restore standard expanded panel");
+                HDPanelAnimator.expandInstant(a);
+                return false;
+            }
+            if (sFullscreenDeferPending) {
+                return true;
+            }
+            // Expanded: slide the panel out first, then replay the real click so entering
+            // fullscreen is not abrupt.
+            HDResponsiveUi.dbg("fs click expanded: animate collapse then fullscreen");
+            final View w = widget;
+            final Activity act = a;
+            sFullscreenDeferPending = true;
+            HDPanelAnimator.setCollapsed(act, true);
+            sHandler.postDelayed(new Runnable() {
+                @Override
+                public void run() {
+                    if (!sFullscreenDeferPending) {
+                        return;
+                    }
+                    sFullscreenDeferPending = false;
+                    if (act.isFinishing()) {
+                        return;
+                    }
+                    try {
+                        Method m = w.getClass().getMethod("hdClickImpl", View.class);
+                        m.invoke(w, (View) null);
+                    } catch (Throwable t) {
+                        HDResponsiveUi.dbg("fs click replay failed: " + t);
+                    }
+                }
+            }, 300L);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** When exiting fullscreen into half-screen landscape, make sure the panel layout is standard. */
+    private static void restorePanelLayoutAfterFullscreen() {
+        final Activity a = sPlayerActivity != null ? sPlayerActivity.get() : null;
+        if (a == null || a.isFinishing() || HDResponsiveUi.isPortrait()) {
+            return;
+        }
+        View content = a.findViewById(ID_CONTENT);
+        if (content == null) {
+            return;
+        }
+        if (content.getVisibility() != View.VISIBLE) {
+            HDResponsiveUi.dbg("fullscreen exit: restore standard expanded panel");
+            HDPanelAnimator.expandInstant(a);
         }
     }
 

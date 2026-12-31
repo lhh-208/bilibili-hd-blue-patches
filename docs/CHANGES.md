@@ -133,6 +133,16 @@
    - 方向判定（8dp 方向阈值、32dp 触发阈值）与旧实现一致；展开态左滑、收起态右滑仍交还播放器。
 3. **非全屏播放无法长按视频加速（2x）**：旧实现把视频区 DOWN/MOVE 扣留到松手才回放，播放器手势层收不到连续 DOWN，无法计时长按。新实现在 DOWN 后 150ms 内未判定方向时，把已扣留事件按原序回放给播放器（之后直接透传），长按计时恢复正常。真机非全屏（简介展开态）长按视频约 1 秒出现「▶▶ 倍速播放中」。
 
+### ui12：播放页全屏按钮动画 + 修复滑动手势收起后按全屏按钮卡死（`apply_ui12_fixes.py` + `HDPlayerPortraitHelper` / `HDPanelAnimator`）
+- **卡死（简介只露一半）根因**：滑动手势收起（`HDPanelAnimator`）把 `coordinator_layout` 改成全宽、`content_container` 置 GONE；此时点全屏按钮（`gemini_halfscreen_expand`）进入全屏，再点右下角返回半屏（`bbplayer_fullscreen_half`），App 把 `content_container` 设回 VISIBLE，但它仍带原有 `leftToRightOf coordinator` 约束 → 被居中到 `2162..2959`（一半在屏外）→ 简介栏显示一半（实测 2560×1600：coordinator 0,0-2560,1532；content_container 2162,0-2959,1532）。
+- **修复**：
+  - `GeminiPlayerFullscreenWidget.onClick` 改名为 `hdClickImpl`，新增 `onClick` 包装先调 `HDPlayerPortraitHelper.interceptFullscreenClick(widget)`：
+    - 横屏 + 面板已展开：先跑 280ms 收起滑出动画，300ms 后反射调用 `hdClickImpl` 再进全屏（全屏时面板滑出不再突兀）；
+    - 横屏 + 面板处于滑动收起态：先 `HDPanelAnimator.expandInstant()` 恢复标准展开布局，再立刻走原点击 → App 从标准状态进入/退出全屏，退出后简介栏正常展开；
+    - 竖屏 / 竖屏视频：行为不变。
+  - `HDPlayerPortraitHelper.onScreenStateFullscreen(false)`（退全屏钩子）兜底：若面板仍为 GONE（收起态），恢复标准展开布局（`expandInstant`）。
+- 真机验证（HEY2-W09）：① 展开态点放大按钮 → 先看到面板滑出（全宽视频中间态）→ 进入全屏 → 点右下返回 → 简介栏正常展开；② 右滑收起 → 点放大进全屏 → 再点右下返回 → 简介栏正常展开（不再半截）；③ 滑动收起/唤出、长按 2x 加速（「▶▶ 倍速播放中」）均正常。
+
 ## 已知残留与边界（v9 之后）
 
 - 在线下发的图片/广告/封面不会改色；744 个含粉色板的索引 PNG 只改了 5 个品牌相关；Compose 错误红保留；smali 零散 hardcode 粉未逐一处理（个别隐藏入口可能仍见粉色）。

@@ -150,6 +150,26 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         }
     }
 
+    /** Restores the standard expanded layout immediately (no animation). */
+    public static void expandInstant(Activity activity) {
+        if (activity == null) {
+            return;
+        }
+        if (tv.danmaku.bilibilihd.ui.HDResponsiveUi.isPortrait()) {
+            return;
+        }
+        View content = activity.findViewById(ID_CONTENT);
+        View coord = activity.findViewById(ID_COORD);
+        if (content == null || coord == null) {
+            return;
+        }
+        if (!isConstraintLp(coord.getLayoutParams()) || !isConstraintLp(content.getLayoutParams())) {
+            return;
+        }
+        cancelRunning();
+        applyStable(content, coord, false);
+    }
+
     private static void startAnim(View content, View coord, boolean collapse, float fromTx, float toTx,
             int fullW, int cw, int baseLeft, float txExpand, float txCollapse) {
         // Keep the panel's original LP bias so the base layout left is fullW - cw/2 while the

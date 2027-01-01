@@ -48,7 +48,7 @@ public class NavCapsuleBlurView extends View {
     private final Runnable ticker = new Runnable() {
         @Override
         public void run() {
-            if (isAttachedToWindow() && isShown()) {
+            if (isAttachedToWindow() && isShown() && !hasVisibleWebView(content)) {
                 invalidate();
             }
             postDelayed(this, REFRESH_MS);
@@ -135,6 +135,36 @@ public class NavCapsuleBlurView extends View {
         }
     }
 
+    /** True for the system WebView, Tencent X5 WebView or any app subclass of either. */
+    private static boolean isWebViewClass(Class<?> cls) {
+        for (Class<?> c = cls; c != null; c = c.getSuperclass()) {
+            String n = c.getName();
+            if ("android.webkit.WebView".equals(n) || "com.tencent.smtt.sdk.WebView".equals(n)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Visible WebView anywhere under {@code v} (BiliWebView wraps a NativeWebView / X5WebView). */
+    private static boolean hasVisibleWebView(View v) {
+        if (v == null || !v.isShown()) {
+            return false;
+        }
+        if (isWebViewClass(v.getClass())) {
+            return true;
+        }
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0, n = g.getChildCount(); i < n; i++) {
+                if (hasVisibleWebView(g.getChildAt(i))) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         if (Build.VERSION.SDK_INT < 31 || !canvas.isHardwareAccelerated()) {
@@ -150,6 +180,14 @@ public class NavCapsuleBlurView extends View {
             if (content == null) {
                 return;
             }
+        }
+        // Web pages (e.g. 我的关注 / 我的客服) host a Chromium WebView. Recording the content tree at
+        // RECORD_SCALE while a WebView is visible forces the renderer to rasterise its tiles at a
+        // second scale on every tick; the tile memory budget overflows ("tile memory limits exceeded,
+        // some content may not draw") and the page alternates between content and blank (flicker).
+        // Skip the backdrop there so the capsule falls back to its plain translucent background.
+        if (hasVisibleWebView(content)) {
+            return;
         }
         float density = getResources().getDisplayMetrics().density;
         float corner = CORNER_RADIUS_DP * density;

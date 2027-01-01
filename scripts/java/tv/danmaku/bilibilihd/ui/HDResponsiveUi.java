@@ -34,6 +34,7 @@ public final class HDResponsiveUi {
     static final int ID_EXPAND_SEARCH = 0x7f091019;
     static final int ID_MINE_CONTENT = 0x7f09143b;
     static final int ID_MINE_SIDEBAR = 0x7f09143c;
+    static final int ID_PREF_RECYCLER = 0x7f092d3a; // @id/recycler_view inside PreferenceFragmentCompat (hdUi29)
 
     private HDResponsiveUi() {
     }
@@ -100,6 +101,27 @@ public final class HDResponsiveUi {
                     == Configuration.UI_MODE_NIGHT_YES;
         }
         root.setBackgroundColor(night ? 0xFF0A0B0C : 0xFFFFFFFF);
+    }
+
+    /** hdUi29: give the settings list bottom room so its last row ("切换登录") clears the floating capsule. */
+    public static void applySettingsListInset(View root) {
+        try {
+            if (root == null) {
+                return;
+            }
+            View list = root.findViewById(ID_PREF_RECYCLER);
+            if (list == null) {
+                return;
+            }
+            int pad = Math.round(80f * root.getResources().getDisplayMetrics().density);
+            if (list.getPaddingBottom() != pad) {
+                list.setPadding(list.getPaddingLeft(), list.getPaddingTop(), list.getPaddingRight(), pad);
+                if (list instanceof ViewGroup) {
+                    ((ViewGroup) list).setClipToPadding(false);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void onActivityCreated(Activity activity) {

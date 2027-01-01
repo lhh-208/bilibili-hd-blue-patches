@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.Application;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
@@ -101,6 +102,27 @@ public final class HDAccountSwitchHelper {
         } catch (Throwable t) {
             HDResponsiveUi.dbg("account switch attach failed: " + t);
         }
+    }
+
+    /**
+     * Hooked from the settings page's bottom account item (formerly "退出登录"):
+     * opens the same account switch dialog instead of logging out directly.
+     */
+    public static boolean settingsClick(Object fragment, Object activity, Object pref) {
+        try {
+            Activity act = null;
+            if (activity instanceof Activity) {
+                act = (Activity) activity;
+            } else if (activity instanceof Context) {
+                act = findActivity((Context) activity);
+            }
+            if (act != null && !act.isFinishing()) {
+                showDialog(act);
+            }
+        } catch (Throwable t) {
+            HDResponsiveUi.dbg("account switch from settings failed: " + t);
+        }
+        return true;
     }
 
     // ------------------------------------------------------------------ dialog
@@ -217,6 +239,19 @@ public final class HDAccountSwitchHelper {
         });
         box.addView(add);
 
+        final TextView logoutRow = buildRow(act, "退出当前账号", 0xFF999999);
+        logoutRow.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                try {
+                    dialog.dismiss();
+                } catch (Throwable ignored) {
+                }
+                confirmLogout(act);
+            }
+        });
+        box.addView(logoutRow);
+
         dialog.show();
 
         // Fetch nicknames of saved accounts asynchronously (network); update labels in place.
@@ -243,6 +278,50 @@ public final class HDAccountSwitchHelper {
                 }
             }, "hd-acc-info");
             t.start();
+        }
+    }
+
+    // ------------------------------------------------------------------ logout
+
+    private static boolean isLogin(Context ctx) {
+        try {
+            Object acc = accounts(ctx);
+            Object v = acc.getClass().getMethod("isLogin").invoke(acc);
+            return (v instanceof Boolean) && ((Boolean) v).booleanValue();
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void confirmLogout(final Activity act) {
+        if (!isLogin(act)) {
+            toast(act, "当前未登录");
+            return;
+        }
+        new AlertDialog.Builder(act)
+                .setTitle("退出登录")
+                .setMessage("确定要退出当前账号吗？")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("退出登录", new DialogInterface.OnClickListener() {
+                    @Override
+                    public void onClick(DialogInterface d, int which) {
+                        doLogout(act);
+                    }
+                })
+                .show();
+    }
+
+    private static void doLogout(final Activity act) {
+        try {
+            Object acc = accounts(act);
+            acc.getClass().getMethod("logoutByUser").invoke(acc);
+            toast(act, "已退出登录");
+            HDResponsiveUi.dbg("account logout ok");
+        } catch (Throwable t) {
+            Throwable c = (t instanceof InvocationTargetException && ((InvocationTargetException) t).getCause() != null)
+                    ? ((InvocationTargetException) t).getCause() : t;
+            toast(act, "退出登录失败：" + c);
+            HDResponsiveUi.dbg("account logout failed " + c);
         }
     }
 

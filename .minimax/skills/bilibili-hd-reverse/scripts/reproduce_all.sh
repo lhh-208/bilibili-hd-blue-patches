@@ -144,7 +144,7 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py apply_ui28_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py apply_ui28_fixes.py apply_ui29_fixes.py; do
   "$PY" "scripts/$s"
 done
 
@@ -167,8 +167,9 @@ else
   "$PY" scripts/apply_ui25_fixes.py
 fi
 "$PY" scripts/apply_ui26_fixes.py
+"$PY" scripts/apply_ui29_fixes.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (30 checks) =="
+  echo "== [4/5] Workspace marker verification (45 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -219,6 +220,8 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   for d in orig_ui2_backup orig_ui3_backup; do
     if [ -d "work/$d" ]; then echo "  ok   23 backup dir work/$d"; else echo "  MISS backup dir work/$d" >&2; FAIL=1; fi
   done
+  need "24 settings switch-login click hook (ui29)" "smali_classes16/cz2/p0.smali" "HDAccountSwitchHelper;->settingsClick"
+  need "25 settings switch-login label (ui29)" "res/layout/bili_app_layout_preference_logout.xml" "@string/hd_pref_title_switch_login"
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" != "1" ]; then die "Marker verification failed after applying patches. Re-run cleanly with REDECODE=1"; fi
   echo "[repro] All markers OK"
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" = "1" ]; then

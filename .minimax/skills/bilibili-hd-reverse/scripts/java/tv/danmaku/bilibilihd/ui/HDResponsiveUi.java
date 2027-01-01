@@ -34,6 +34,7 @@ public final class HDResponsiveUi {
     static final int ID_EXPAND_SEARCH = 0x7f091019;
     static final int ID_MINE_CONTENT = 0x7f09143b;
     static final int ID_MINE_SIDEBAR = 0x7f09143c;
+    static final int ID_PREF_RECYCLER = 0x7f092d3a; // @id/recycler_view inside PreferenceFragmentCompat (hdUi29)
 
     private HDResponsiveUi() {
     }
@@ -102,13 +103,74 @@ public final class HDResponsiveUi {
         root.setBackgroundColor(night ? 0xFF0A0B0C : 0xFFFFFFFF);
     }
 
+    /** hdUi29: give the settings list bottom room so its last row ("切换登录") clears the floating capsule. */
+    public static void applySettingsListInset(View root) {
+        try {
+            if (root == null) {
+                return;
+            }
+            View list = root.findViewById(ID_PREF_RECYCLER);
+            if (list == null) {
+                return;
+            }
+            int pad = Math.round(80f * root.getResources().getDisplayMetrics().density);
+            if (list.getPaddingBottom() != pad) {
+                list.setPadding(list.getPaddingLeft(), list.getPaddingTop(), list.getPaddingRight(), pad);
+                if (list instanceof ViewGroup) {
+                    ((ViewGroup) list).setClipToPadding(false);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     public static void onActivityCreated(Activity activity) {
         schedule(activity, 0L);
     }
 
+    private static long sLastOrientChangeMs = 0L; // hdUi24OrientSync
+    private static boolean sLastKnownOrientPortrait = false;
+    private static boolean sHasKnownOrient = false;
     public static void onConfigChanged(Activity activity) {
+        noteOrientationConfig(activity);
         schedule(activity, 0L);
         schedule(activity, 160L);
+    }
+
+    private static void noteOrientationConfig(Activity activity) {
+        try {
+            if (activity == null) return;
+            Configuration cfg = activity.getResources().getConfiguration();
+            if (cfg != null && (cfg.orientation == Configuration.ORIENTATION_PORTRAIT || cfg.orientation == Configuration.ORIENTATION_LANDSCAPE)) {
+                boolean p = cfg.orientation == Configuration.ORIENTATION_PORTRAIT;
+                if (!sHasKnownOrient || p != sLastKnownOrientPortrait) {
+                    sLastOrientChangeMs = android.os.SystemClock.uptimeMillis();
+                    sLastKnownOrientPortrait = p;
+                    sHasKnownOrient = true;
+                    dbg("orient state change -> portrait=" + p);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** True while a gyroscope/config orientation change is still settling (500ms cooldown). */
+    public static boolean isInOrientationTransition() {
+        return sLastOrientChangeMs > 0L && (android.os.SystemClock.uptimeMillis() - sLastOrientChangeMs) < 500L;
+    }
+
+    /** Consistent per-activity portrait flag (not lagging global Resources.getSystem()). */
+    public static boolean isActivityConfigPortrait(Activity activity) {
+        try {
+            if (activity != null) {
+                Configuration cfg = activity.getResources().getConfiguration();
+                if (cfg != null && (cfg.orientation == Configuration.ORIENTATION_PORTRAIT || cfg.orientation == Configuration.ORIENTATION_LANDSCAPE)) {
+                    return cfg.orientation == Configuration.ORIENTATION_PORTRAIT;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return isPortrait();
     }
 
     private static void schedule(final Activity activity, long delay) {
@@ -149,6 +211,7 @@ public final class HDResponsiveUi {
         if (activity == null || activity.isFinishing()) {
             return;
         }
+        noteOrientationConfig(activity);
         boolean portrait = isActivityPortrait(activity);
         try {
             applyDynamic(activity, portrait);

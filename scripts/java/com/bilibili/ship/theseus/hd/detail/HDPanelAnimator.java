@@ -46,36 +46,58 @@ public final class HDPanelAnimator {
     private HDPanelAnimator() {
     }
 
+    private static boolean sInNativeSwitch; // hdUi24OrientSync
+    private static long sLastSwitchMs;
+    private static boolean sLastSwitchTarget;
+
     public static void setCollapsed(Activity activity, boolean collapse) {
-        if (activity == null || tv.danmaku.bilibilihd.ui.HDResponsiveUi.isPortrait()) {
+        if (activity == null || tv.danmaku.bilibilihd.ui.HDResponsiveUi.isActivityConfigPortrait(activity)) {
             return;
         }
+        if (sInNativeSwitch) {
+            tv.danmaku.bilibilihd.ui.HDResponsiveUi.dbg("setCollapsed ignored: reentrant native switch");
+            return;
+        }
+        long now = android.os.SystemClock.uptimeMillis();
+        // Coalesce duplicate rapid same-target requests during a transition.
+        if (sLastSwitchMs != 0L && (now - sLastSwitchMs) < 350L && sLastSwitchTarget == collapse) {
+            tv.danmaku.bilibilihd.ui.HDResponsiveUi.dbg("setCollapsed ignored: debounce target=" + collapse);
+            return;
+        }
+        sLastSwitchMs = now;
+        sLastSwitchTarget = collapse;
+
         final View content = activity.findViewById(ID_CONTENT);
         final View coord = activity.findViewById(ID_COORD);
 
-        if (collapse && content != null && coord != null && content.getVisibility() == View.VISIBLE) {
-            startCardGhost(content, coord);
-        } else {
-            clearGhost();
-        }
-
-        Object repo = findRepo(activity);
-        if (repo != null) {
-            try {
-                Method m = repo.getClass().getMethod(collapse ? "e" : "g");
-                m.setAccessible(true);
-                m.invoke(repo);
-                Log.i("ui14repo", "native switch ok: repo=" + repo.getClass().getName() + " method=" + (collapse ? "e" : "g"));
-                if (collapse && coord != null) {
-                    scheduleGhostRelease(coord);
-                }
-                return;
-            } catch (Throwable t) {
-                Log.w("ui14repo", "native invoke failed, fallback: " + t);
+        sInNativeSwitch = true;
+        try {
+            if (collapse && content != null && coord != null && content.getVisibility() == View.VISIBLE) {
+                startCardGhost(content, coord);
+            } else {
+                clearGhost();
             }
+
+            Object repo = findRepo(activity);
+            if (repo != null) {
+                try {
+                    Method m = repo.getClass().getMethod(collapse ? "e" : "g");
+                    m.setAccessible(true);
+                    m.invoke(repo);
+                    Log.i("ui14repo", "native switch ok: repo=" + repo.getClass().getName() + " method=" + (collapse ? "e" : "g"));
+                    if (collapse && coord != null) {
+                        scheduleGhostRelease(coord);
+                    }
+                    return;
+                } catch (Throwable t) {
+                    Log.w("ui14repo", "native invoke failed, fallback: " + t);
+                }
+            }
+            clearGhost();
+            applyStableNow(content, coord, collapse);
+        } finally {
+            sInNativeSwitch = false;
         }
-        clearGhost();
-        applyStableNow(content, coord, collapse);
     }
 
     public static void expandInstant(Activity activity) {

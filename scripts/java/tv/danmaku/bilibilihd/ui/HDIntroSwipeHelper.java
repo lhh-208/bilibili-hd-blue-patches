@@ -37,7 +37,7 @@ public final class HDIntroSwipeHelper {
     private static boolean panelDir;
     private static boolean expanded;
     private static boolean replaying;
-    private static boolean directReplay;
+    private static boolean directReplay; // hdUi24OrientSync
     private static float downX;
     private static float downY;
     private static float slop;
@@ -165,8 +165,12 @@ public final class HDIntroSwipeHelper {
         if (activity == null || ev == null) {
             return false;
         }
-        if (HDResponsiveUi.isPortrait()) {
-            HDResponsiveUi.dbg("swipe ignore: portrait");
+        if (HDResponsiveUi.isActivityConfigPortrait(activity)) {
+            HDResponsiveUi.dbg("swipe ignore: activity portrait");
+            return false;
+        }
+        if (HDResponsiveUi.isInOrientationTransition()) {
+            HDResponsiveUi.dbg("swipe ignore: orientation transition settling");
             return false;
         }
 
@@ -239,6 +243,17 @@ public final class HDIntroSwipeHelper {
             } catch (Throwable ignored) {
             }
             return true;
+        }
+
+        if (HDResponsiveUi.isInOrientationTransition()) {
+            if (tracking) {
+                tracking = false;
+                triggered = false;
+                panelDir = false;
+                try { cancelFlush(); } catch (Throwable ignored) {}
+                discardHeld();
+            }
+            return false;
         }
 
         if (!tracking) {

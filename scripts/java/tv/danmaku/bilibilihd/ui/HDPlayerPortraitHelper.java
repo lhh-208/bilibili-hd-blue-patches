@@ -220,6 +220,7 @@ public final class HDPlayerPortraitHelper {
         sLastInnerH = -1;
         if (fullscreen) {
             sPanelRevealPending = false;
+            sFsRestoreScheduled = false;
             HDResponsiveUi.dbg("fs state=true forced=" + sForcedFullscreenLandscape);
             return;
         }
@@ -270,11 +271,31 @@ public final class HDPlayerPortraitHelper {
             scheduleExpandDelayed();
             return;
         }
-        sForcedFullscreenLandscape = false;
         final Activity a = sPlayerActivity != null ? sPlayerActivity.get() : null;
         if (a == null || a.isFinishing()) {
+            sForcedFullscreenLandscape = false;
             return;
         }
+        // hdUi24OrientSync: respect the device's current physical gyroscope/display orientation.
+        // Only force PORTRAIT restore if the user is still physically holding the device upright.
+        boolean physicallyPortrait = true;
+        try {
+            int rot = a.getWindowManager().getDefaultDisplay().getRotation();
+            physicallyPortrait = (rot == android.view.Surface.ROTATION_0 || rot == android.view.Surface.ROTATION_180);
+        } catch (Throwable ignored) {
+        }
+        if (!physicallyPortrait) {
+            sForcedFullscreenLandscape = false;
+            sRestoringPortrait = false;
+            HDResponsiveUi.dbg("fs exit: device physically landscape -> follow gyro (FULL_USER), keep landscape half-screen");
+            try {
+                a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+            } catch (Throwable ignored) {
+            }
+            scheduleExpandDelayed();
+            return;
+        }
+        sForcedFullscreenLandscape = false;
         try {
             // We entered fullscreen from the portrait page: rotate back to portrait first (a flat
             // device gives the sensor no orientation, so FULL_USER alone would stay landscape),
@@ -365,19 +386,41 @@ public final class HDPlayerPortraitHelper {
     }
 
     /** When exiting fullscreen into half-screen landscape, make sure the panel layout is standard. */
+    private static boolean sFsRestoreScheduled;
+
     private static void restorePanelLayoutAfterFullscreen() {
         final Activity a = sPlayerActivity != null ? sPlayerActivity.get() : null;
-        if (a == null || a.isFinishing() || HDResponsiveUi.isPortrait()) {
+        if (a == null || a.isFinishing()) {
             return;
         }
-        View content = a.findViewById(ID_CONTENT);
-        if (content == null) {
+        if (sFsRestoreScheduled) {
             return;
         }
-        if (content.getVisibility() != View.VISIBLE) {
-            HDResponsiveUi.dbg("fullscreen exit: restore standard expanded panel");
-            HDPanelAnimator.expandInstant(a);
-        }
+        sFsRestoreScheduled = true;
+        sHandler.postDelayed(new Runnable() {
+            @Override
+            public void run() {
+                sFsRestoreScheduled = false;
+                try {
+                    if (a.isFinishing() || isFullscreenMode(a)) {
+                        return;
+                    }
+                    // Only handle landscape half-screen panel restore here; portrait split uses apply().
+                    if (isActivityPortraitLocal(a)) {
+                        return;
+                    }
+                    View content = a.findViewById(ID_CONTENT);
+                    if (content == null) {
+                        return;
+                    }
+                    if (content.getVisibility() != View.VISIBLE || isPanelOffscreen(a)) {
+                        HDResponsiveUi.dbg("fullscreen exit (delayed): restore half-screen panel once");
+                        HDPanelAnimator.setCollapsed(a, false);
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }, 220L);
     }
 
     /** True when the intro panel is visible and actually on screen (not pushed off by fullscreen). */
@@ -435,9 +478,23 @@ public final class HDPlayerPortraitHelper {
     }
 
     /** Entry point for the intro panel swipe helper: collapse normally, or reveal from fullscreen. */
+    private static long sLastPanelSwipeMs;
+
     public static void onPanelSwipe(Activity activity, boolean collapse) {
         if (activity == null) {
             return;
+        }
+        try {
+            long now = android.os.SystemClock.uptimeMillis();
+            if (HDResponsiveUi.isInOrientationTransition()) {
+                HDResponsiveUi.dbg("onPanelSwipe ignored: orientation transition cooling");
+                return;
+            }
+            if (now - sLastPanelSwipeMs < 650L) {
+                HDResponsiveUi.dbg("onPanelSwipe ignored: debounce");
+                return;
+            }
+        } catch (Throwable ignored) {
         }
         try {
             HDResponsiveUi.dbg("onPanelSwipe collapse=" + collapse + " offscreen=" + isPanelOffscreen(activity)
@@ -445,15 +502,14 @@ public final class HDPlayerPortraitHelper {
         } catch (Throwable ignored) {
         }
         try {
-            // In landscape fullscreen content_container is either pushed off-screen or GONE, so the
-            // off-screen check alone misses the GONE variant (fullscreen entered from a
-            // gesture-collapsed panel). Use the published fullscreen state first.
-            if (!collapse && (sFullscreenActive || isPanelOffscreen(activity))) {
+            if (!collapse && (sFullscreenActive || isPanelOffscreen(activity) || isFullscreenMode(activity))) {
+                sLastPanelSwipeMs = android.os.SystemClock.uptimeMillis();
                 revealPanelFromFullscreen(activity);
                 return;
             }
         } catch (Throwable ignored) {
         }
+        sLastPanelSwipeMs = android.os.SystemClock.uptimeMillis();
         try {
             HDPanelAnimator.setCollapsed(activity, collapse);
         } catch (Throwable ignored) {
@@ -461,21 +517,20 @@ public final class HDPlayerPortraitHelper {
     }
 
     private static void revealPanelFromFullscreen(final Activity activity) {
-        sPanelRevealPending = true;
-        HDResponsiveUi.dbg("panel reveal from fullscreen");
-        boolean sent = false;
-        try {
-            activity.onBackPressed();
-            sent = true;
-        } catch (Throwable ignored) {
-        }
-        if (!sent) {
-            sPanelRevealPending = false;
-            try {
-                HDPanelAnimator.setCollapsed(activity, false);
-            } catch (Throwable ignored) {
-            }
+        if (activity == null || activity.isFinishing()) {
             return;
+        }
+        if (sPanelRevealPending) {
+            HDResponsiveUi.dbg("panel reveal ignored: already pending");
+            return;
+        }
+        sPanelRevealPending = true;
+        HDResponsiveUi.dbg("panel reveal from fullscreen via native repo (no Activity BACK)");
+        try {
+            // Native repo g() switches ScreenState to half-screen directly; avoids activity.onBackPressed()
+            // which would pop the detail Activity off the task stack if fullscreen already exited.
+            HDPanelAnimator.setCollapsed(activity, false);
+        } catch (Throwable ignored) {
         }
         sHandler.postDelayed(new Runnable() {
             @Override
@@ -484,21 +539,21 @@ public final class HDPlayerPortraitHelper {
                     return;
                 }
                 sPanelRevealPending = false;
-                HDResponsiveUi.dbg("panel reveal fallback fs=" + sFullscreenActive);
-                if (sFullscreenActive) {
-                    // The fullscreen state never changed (back press was swallowed): retry once.
-                    try {
-                        activity.onBackPressed();
-                    } catch (Throwable ignored) {
-                    }
-                    return;
-                }
                 try {
-                    HDPanelAnimator.expandInstant(activity);
+                    if (activity.isFinishing()) {
+                        return;
+                    }
+                    if (isFullscreenMode(activity) || HDResponsiveUi.isInOrientationTransition()) {
+                        // Still transitioning; do one non-recursive coalesced expand later.
+                        HDResponsiveUi.dbg("panel reveal fallback: retry setCollapsed once");
+                        HDPanelAnimator.setCollapsed(activity, false);
+                    } else {
+                        HDPanelAnimator.setCollapsed(activity, false);
+                    }
                 } catch (Throwable ignored) {
                 }
             }
-        }, 600L);
+        }, 550L);
     }
 
     private static Activity findActivity(Context ctx) {

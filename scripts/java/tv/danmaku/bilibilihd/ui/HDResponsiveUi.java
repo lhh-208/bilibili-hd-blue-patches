@@ -106,9 +106,49 @@ public final class HDResponsiveUi {
         schedule(activity, 0L);
     }
 
+    private static long sLastOrientChangeMs = 0L; // hdUi24OrientSync
+    private static boolean sLastKnownOrientPortrait = false;
+    private static boolean sHasKnownOrient = false;
     public static void onConfigChanged(Activity activity) {
+        noteOrientationConfig(activity);
         schedule(activity, 0L);
         schedule(activity, 160L);
+    }
+
+    private static void noteOrientationConfig(Activity activity) {
+        try {
+            if (activity == null) return;
+            Configuration cfg = activity.getResources().getConfiguration();
+            if (cfg != null && (cfg.orientation == Configuration.ORIENTATION_PORTRAIT || cfg.orientation == Configuration.ORIENTATION_LANDSCAPE)) {
+                boolean p = cfg.orientation == Configuration.ORIENTATION_PORTRAIT;
+                if (!sHasKnownOrient || p != sLastKnownOrientPortrait) {
+                    sLastOrientChangeMs = android.os.SystemClock.uptimeMillis();
+                    sLastKnownOrientPortrait = p;
+                    sHasKnownOrient = true;
+                    dbg("orient state change -> portrait=" + p);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** True while a gyroscope/config orientation change is still settling (500ms cooldown). */
+    public static boolean isInOrientationTransition() {
+        return sLastOrientChangeMs > 0L && (android.os.SystemClock.uptimeMillis() - sLastOrientChangeMs) < 500L;
+    }
+
+    /** Consistent per-activity portrait flag (not lagging global Resources.getSystem()). */
+    public static boolean isActivityConfigPortrait(Activity activity) {
+        try {
+            if (activity != null) {
+                Configuration cfg = activity.getResources().getConfiguration();
+                if (cfg != null && (cfg.orientation == Configuration.ORIENTATION_PORTRAIT || cfg.orientation == Configuration.ORIENTATION_LANDSCAPE)) {
+                    return cfg.orientation == Configuration.ORIENTATION_PORTRAIT;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return isPortrait();
     }
 
     private static void schedule(final Activity activity, long delay) {
@@ -149,6 +189,7 @@ public final class HDResponsiveUi {
         if (activity == null || activity.isFinishing()) {
             return;
         }
+        noteOrientationConfig(activity);
         boolean portrait = isActivityPortrait(activity);
         try {
             applyDynamic(activity, portrait);

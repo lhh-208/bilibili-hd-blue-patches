@@ -215,6 +215,16 @@ public final class HDPanelAnimator {
         }
     }
 
+    public static boolean isNativeFullscreen(Activity activity) {
+        try {
+            Object repo = findRepo(activity);
+            if (repo != null) {
+                Object st = repo.getClass().getMethod("h").invoke(repo);
+                return st != null && st.toString().contains("isFullscreen=true");
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
     private static Object findRepo(Activity act) {
         if (act == null) {
             return null;

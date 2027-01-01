@@ -562,6 +562,9 @@ public final class HDPlayerPortraitHelper {
                     applyFullscreenLp(activity, coord, content);
                     return;
                 }
+                if (sHeightDragging || HDVideoHeightDragHelper.isDragging()) {
+                    return;
+                }
                 maintainNonFullscreenHeight(activity, coord);
                 if (!sEntered) {
                     enter(activity, coord, content);
@@ -1056,19 +1059,21 @@ public final class HDPlayerPortraitHelper {
     private static boolean sHeightDragging;
 
     public static void beginHeightDrag(Activity activity) {
-        sHeightDragging = true;
+        sHeightDragging = true; // hdUi22ContentFollowDivider
         try {
             View coord = activity != null ? activity.findViewById(ID_COORD) : null;
             View content = activity != null ? activity.findViewById(ID_CONTENT) : null;
             if (coord != null) applyInnerVideoHeight(coord, sVideoH);
-            if (content != null) {
+            if (content != null && content.getParent() instanceof View) {
+                int ph = ((View) content.getParent()).getHeight();
+                if (ph <= 0) {
+                    ph = content.getHeight() + sVideoH;
+                }
                 Object olp = content.getLayoutParams();
-                if (isConstraintLp(olp)) {
+                if (isConstraintLp(olp) && ph > 0) {
                     ViewGroup.LayoutParams vglp = (ViewGroup.LayoutParams) olp;
-                    int fixedH = content.getHeight();
-                    if (fixedH <= 0) fixedH = vglp.height;
                     vglp.width = 0;
-                    vglp.height = fixedH;
+                    vglp.height = ph;
                     setIntField(olp, "leftToLeft", PARENT);
                     setIntField(olp, "leftToRight", UNSET);
                     setIntField(olp, "rightToRight", PARENT);
@@ -1079,6 +1084,12 @@ public final class HDPlayerPortraitHelper {
                     setIntField(olp, "bottomToTop", UNSET);
                     resolveLp(content, olp);
                     content.setLayoutParams(vglp);
+                }
+                if (content.getTranslationY() != 0f) {
+                    content.setTranslationY(0f);
+                }
+                if (content.getVisibility() != View.VISIBLE) {
+                    content.setVisibility(View.VISIBLE);
                 }
             }
         } catch (Throwable ignored) {
@@ -1093,6 +1104,9 @@ public final class HDPlayerPortraitHelper {
                 View coord = a.findViewById(ID_COORD);
                 View content = a.findViewById(ID_CONTENT);
                 if (coord != null && content != null) {
+                    if (content.getTranslationY() != 0f) {
+                        content.setTranslationY(0f);
+                    }
                     applyPortraitLp(coord, content);
                 }
             }
@@ -1358,17 +1372,6 @@ public final class HDPlayerPortraitHelper {
                     return;
                 }
                 if (sHeightDragging || HDVideoHeightDragHelper.isDragging()) {
-                    // Keep content attached below coord while divider moves; never fight height.
-                    if (!lpIsPortrait(sCoordRef, sContentRef)) {
-                        ViewGroup.LayoutParams clp = sContentRef.getLayoutParams();
-                        if (clp != null) {
-                            Object olp = sContentRef.getLayoutParams();
-                            if (isConstraintLp(olp)) {
-                                setIntField(olp, "topToBottom", ID_COORD);
-                                setIntField(olp, "bottomToBottom", PARENT);
-                            }
-                        }
-                    }
                     return;
                 }
                 maintainNonFullscreenHeight(a, sCoordRef);

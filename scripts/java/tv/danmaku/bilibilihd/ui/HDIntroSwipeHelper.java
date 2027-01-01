@@ -22,6 +22,9 @@ import java.util.ArrayList;
  *    player's seek gesture. If the finger stays still (no direction decided), the held events are
  *    flushed to the normal touch pipeline after LONG_PRESS_FLUSH_MS so that the player's long-press
  *    2x speed gesture keeps working.
+ *
+ * hdUi26RevertAnim: restored to the initial 32dp-slop swipe triggered panel animation
+ * (ui12/14/16/25 panel-animation changes reverted; ui17 bottom-1/5 and ui24 orientation guards kept).
  */
 public final class HDIntroSwipeHelper {
 
@@ -38,10 +41,6 @@ public final class HDIntroSwipeHelper {
     private static boolean expanded;
     private static boolean replaying;
     private static boolean directReplay; // hdUi24OrientSync
-    // hdUi25FollowDrag: follow-finger collapse for the expanded landscape intro panel
-    private static View dragContentView;
-    private static boolean following;
-    private static float followDx;
     private static float downX;
     private static float downY;
     private static float slop;
@@ -154,21 +153,6 @@ public final class HDIntroSwipeHelper {
         }
     }
 
-    private static void resetFollow(boolean animateBack) {
-        View cv = dragContentView;
-        boolean was = following;
-        following = false;
-        followDx = 0f;
-        dragContentView = null;
-        if (cv != null) {
-            if (animateBack && was) {
-                try { cv.animate().translationX(0f).setDuration(140L).start(); } catch (Throwable ignored) {}
-            } else {
-                try { cv.setTranslationX(0f); } catch (Throwable ignored) {}
-            }
-        }
-    }
-
     public static boolean onTouch(Activity activity, MotionEvent ev) {
         try {
             return handleTouch(activity, ev);
@@ -198,7 +182,6 @@ public final class HDIntroSwipeHelper {
         if (action == MotionEvent.ACTION_DOWN) {
             cancelFlush();
             discardHeld();
-            resetFollow(false);
             triggered = false;
             tracking = false;
             panelDir = false;
@@ -215,12 +198,10 @@ public final class HDIntroSwipeHelper {
 
             View content = activity.findViewById(ID_CONTENT);
             if (content == null) {
-                HDResponsiveUi.dbg("swipe ignore: content null");
                 return false;
             }
             View coord = activity.findViewById(ID_COORD);
             if (coord == null) {
-                HDResponsiveUi.dbg("swipe ignore: coord null");
                 return false;
             }
 
@@ -236,7 +217,7 @@ public final class HDIntroSwipeHelper {
             } catch (Throwable t) {
                 return false;
             }
-            slop = 18f * density; // hdUi14SmoothPanel
+            slop = 32f * density;
             dirSlop = 8f * density;
 
             boolean eligible;
@@ -250,11 +231,9 @@ public final class HDIntroSwipeHelper {
                 eligible = true;
             }
             if (!eligible) {
-                HDResponsiveUi.dbg("swipe down ineligible x=" + x + " expanded=" + expanded);
                 return false;
             }
 
-            HDResponsiveUi.dbg("swipe down x=" + x + " expanded=" + expanded + " vis=" + content.getVisibility());
             tracking = true;
             trackedActivity = activity;
             addHeld(ev);
@@ -273,7 +252,6 @@ public final class HDIntroSwipeHelper {
                 try { cancelFlush(); } catch (Throwable ignored) {}
                 discardHeld();
             }
-            resetFollow(true);
             return false;
         }
 
@@ -326,22 +304,6 @@ public final class HDIntroSwipeHelper {
                 panelDir = true;
             }
 
-            if (expanded) {
-                // hdUi25FollowDrag: intro card follows the finger 1:1 via translationX; the heavy
-                // native state switch (~300ms) is deferred until release so tracking never stalls.
-                if (!following) {
-                    cancelFlush();
-                    discardHeld();
-                    following = true;
-                    dragContentView = activity.findViewById(ID_CONTENT);
-                }
-                followDx = dx < 0f ? 0f : dx;
-                if (dragContentView != null) {
-                    dragContentView.setTranslationX(followDx);
-                }
-                return true;
-            }
-
             if (ax >= slop) {
                 cancelFlush();
                 try {
@@ -365,26 +327,6 @@ public final class HDIntroSwipeHelper {
             discardHeld();
             tracking = false;
             panelDir = false;
-            if (following) {
-                View cv = dragContentView;
-                float dxFinal = followDx;
-                boolean collapse = cv != null && dxFinal >= cv.getWidth() * 0.22f;
-                following = false;
-                followDx = 0f;
-                dragContentView = null;
-                if (collapse) {
-                    if (cv != null) {
-                        try { cv.setTranslationX(0f); } catch (Throwable ignored) {}
-                    }
-                    try {
-                        HDResponsiveUi.dbg("follow drag collapse dx=" + dxFinal);
-                        HDPlayerPortraitHelper.onPanelSwipe(activity, true);
-                    } catch (Throwable ignored) {
-                    }
-                } else if (cv != null) {
-                    try { cv.animate().translationX(0f).setDuration(140L).start(); } catch (Throwable ignored) {}
-                }
-            }
             return true;
         }
 
@@ -393,7 +335,6 @@ public final class HDIntroSwipeHelper {
             discardHeld();
             tracking = false;
             panelDir = false;
-            resetFollow(true);
             return true;
         }
 

@@ -61,6 +61,7 @@ public final class HDPlayerPortraitHelper {
     private static boolean sRestoringPortrait;
     private static boolean sEntered;
     private static int sVideoH;
+    private static int sCustomVideoH;
     private static LinearLayout sSlots;
     private static FrameLayout sTopSlot;
     private static FrameLayout sBottomSlot;
@@ -210,37 +211,62 @@ public final class HDPlayerPortraitHelper {
         }
     }
 
-    private static boolean sFullscreenActive;
+    private static boolean sFullscreenActive; // hdUi26RevertAnim: state flag only (ui18-22 portrait layout)
 
     /** Called by the screen state repository before it publishes the new ScreenState. */
     public static void onScreenStateFullscreen(boolean fullscreen) {
-        boolean pending = sPanelRevealPending;
-        sFullscreenActive = fullscreen;
+        sFullscreenActive = fullscreen; // hdUi26RevertAnim
+        sLastInnerH = -1; // hdUi20FullscreenLp: reset cached inner height so exit restores it
         if (fullscreen) {
             sPanelRevealPending = false;
-            HDResponsiveUi.dbg("fs state=true forced=" + sForcedFullscreenLandscape);
             return;
         }
-        HDResponsiveUi.dbg("fs state=false pending=" + pending + " forced=" + sForcedFullscreenLandscape);
-        sPanelRevealPending = false;
-        try {
-            restorePanelLayoutAfterFullscreen();
-        } catch (Throwable ignored) {
+        final Activity exitAct = sPlayerActivity != null ? sPlayerActivity.get() : null;
+        if (exitAct != null && !exitAct.isFinishing()) {
+            // hdUi20FullscreenLp: restore portrait split layout + inner video height after fullscreen exit
+            for (long dly : new long[] { 150L, 450L, 900L }) {
+                sHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            if (!exitAct.isFinishing() && isActivityPortraitLocal(exitAct) && !isFullscreenMode(exitAct)) {
+                                apply(exitAct, true);
+                                View c0 = exitAct.findViewById(ID_COORD);
+                                View ct0 = exitAct.findViewById(ID_CONTENT);
+                                if (c0 != null && ct0 != null && sEntered) {
+                                    if (sVideoH <= 0) sVideoH = defaultPortraitVideoH(exitAct);
+                                    applyInnerVideoHeight(c0, sVideoH);
+                                    applyPortraitLp(c0, ct0);
+                                    sLastInnerH = sVideoH;
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }, dly);
+            }
         }
         if (!sForcedFullscreenLandscape) {
-            // Landscape player page: the app itself returns to the half-screen layout. When the
-            // exit came from the swipe-reveal gesture, make sure the panel ends up expanded.
-            if (pending) {
-                scheduleExpandDelayed();
-            }
             return;
         }
-        if (pending) {
+        if (sPanelRevealPending) {
             // The user swiped the intro panel back out of landscape fullscreen: leave the player's
             // fullscreen state but keep landscape so the video shrinks back beside the panel
             // instead of rotating to the portrait split layout.
+            sPanelRevealPending = false;
             HDResponsiveUi.dbg("fs exit: keep landscape for panel");
-            scheduleExpandDelayed();
+            final Activity pa = sPlayerActivity != null ? sPlayerActivity.get() : null;
+            if (pa != null && !pa.isFinishing()) {
+                sHandler.postDelayed(new Runnable() {
+                    @Override
+                    public void run() {
+                        try {
+                            HDPanelAnimator.setCollapsed(pa, false);
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }, 300L);
+            }
             return;
         }
         sForcedFullscreenLandscape = false;
@@ -248,6 +274,25 @@ public final class HDPlayerPortraitHelper {
         if (a == null || a.isFinishing()) {
             return;
         }
+        // hdUi24OrientSync: respect the device's current physical gyroscope/display orientation.
+        // Only force PORTRAIT restore if the user is still physically holding the device upright.
+        boolean physicallyPortrait = true;
+        try {
+            int rot = a.getWindowManager().getDefaultDisplay().getRotation();
+            physicallyPortrait = (rot == android.view.Surface.ROTATION_0 || rot == android.view.Surface.ROTATION_180);
+        } catch (Throwable ignored) {
+        }
+        if (!physicallyPortrait) {
+            sForcedFullscreenLandscape = false;
+            sRestoringPortrait = false;
+            HDResponsiveUi.dbg("fs exit: device physically landscape -> follow gyro (FULL_USER), keep landscape half-screen");
+            try {
+                a.setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_FULL_USER);
+            } catch (Throwable ignored) {
+            }
+            return;
+        }
+        sForcedFullscreenLandscape = false;
         try {
             // We entered fullscreen from the portrait page: rotate back to portrait first (a flat
             // device gives the sensor no orientation, so FULL_USER alone would stay landscape),
@@ -270,86 +315,6 @@ public final class HDPlayerPortraitHelper {
                 }
             }, 450L);
         } catch (Throwable ignored) {
-        }
-    }
-
-    private static void scheduleExpandDelayed() {
-        final Activity pa = sPlayerActivity != null ? sPlayerActivity.get() : null;
-        if (pa == null || pa.isFinishing()) {
-            return;
-        }
-        sHandler.postDelayed(new Runnable() {
-            @Override
-            public void run() {
-                try {
-                    HDPanelAnimator.setCollapsed(pa, false);
-                } catch (Throwable ignored) {
-                }
-            }
-        }, 300L);
-    }
-
-    private static boolean sFullscreenDeferPending;
-
-    /**
-     * Entry point from the GeminiPlayerFullscreenWidget.onClick wrapper (ui12).
-     * Returns true when the click is deferred (panel collapse animation is running; the original
-     * click is replayed after it finishes), false to run the original onClick immediately.
-     */
-    public static boolean interceptFullscreenClick(View widget) {
-        try {
-            if (widget == null) {
-                return false;
-            }
-            Activity a = findActivity(widget.getContext());
-            if (a == null) {
-                a = sPlayerActivity != null ? sPlayerActivity.get() : null;
-            }
-            if (a == null || a.isFinishing()) {
-                return false;
-            }
-            sPlayerActivity = new WeakReference<Activity>(a);
-            if (isVerticalVideo(widget)) {
-                HDResponsiveUi.dbg("fs click vertical video, keep mode");
-                return false;
-            }
-            if (isActivityPortrait(a)) {
-                return false;
-            }
-            sForcedFullscreenLandscape = false;
-            final View content = a.findViewById(ID_CONTENT);
-            final View coord = a.findViewById(ID_COORD);
-            if (content == null || coord == null) {
-                return false;
-            }
-            boolean expanded = content.getVisibility() == View.VISIBLE;
-            if (!expanded) {
-                // The panel was collapsed with our swipe gesture: restore the app's standard
-                // expanded layout before the app switches to fullscreen, so exiting fullscreen
-                // restores a consistent half-screen layout afterwards.
-                HDResponsiveUi.dbg("fs click collapsed: restore standard expanded panel");
-                HDPanelAnimator.expandInstant(a);
-                return false;
-            }
-            return false; // hdUi14NativeRepoV4: use native fullscreen click directly
-        } catch (Throwable ignored) {
-            return false;
-        }
-    }
-
-    /** When exiting fullscreen into half-screen landscape, make sure the panel layout is standard. */
-    private static void restorePanelLayoutAfterFullscreen() {
-        final Activity a = sPlayerActivity != null ? sPlayerActivity.get() : null;
-        if (a == null || a.isFinishing() || HDResponsiveUi.isPortrait()) {
-            return;
-        }
-        View content = a.findViewById(ID_CONTENT);
-        if (content == null) {
-            return;
-        }
-        if (content.getVisibility() != View.VISIBLE) {
-            HDResponsiveUi.dbg("fullscreen exit: restore standard expanded panel");
-            HDPanelAnimator.expandInstant(a);
         }
     }
 
@@ -413,15 +378,14 @@ public final class HDPlayerPortraitHelper {
             return;
         }
         try {
-            HDResponsiveUi.dbg("onPanelSwipe collapse=" + collapse + " offscreen=" + isPanelOffscreen(activity)
-                    + " fullscreen=" + sFullscreenActive);
+            if (HDResponsiveUi.isInOrientationTransition()) {
+                HDResponsiveUi.dbg("onPanelSwipe ignored: orientation transition cooling");
+                return;
+            }
         } catch (Throwable ignored) {
         }
         try {
-            // In landscape fullscreen content_container is either pushed off-screen or GONE, so the
-            // off-screen check alone misses the GONE variant (fullscreen entered from a
-            // gesture-collapsed panel). Use the published fullscreen state first.
-            if (!collapse && (sFullscreenActive || isPanelOffscreen(activity))) {
+            if (!collapse && (sFullscreenActive || isPanelOffscreen(activity) || isFullscreenMode(activity))) {
                 revealPanelFromFullscreen(activity);
                 return;
             }
@@ -438,8 +402,12 @@ public final class HDPlayerPortraitHelper {
         HDResponsiveUi.dbg("panel reveal from fullscreen");
         boolean sent = false;
         try {
-            activity.onBackPressed();
-            sent = true;
+            // Only send BACK while the player is still in fullscreen; otherwise BACK would finish
+            // the detail activity instead of revealing the panel.
+            if (isFullscreenMode(activity)) {
+                activity.onBackPressed();
+                sent = true;
+            }
         } catch (Throwable ignored) {
         }
         if (!sent) {
@@ -453,22 +421,13 @@ public final class HDPlayerPortraitHelper {
         sHandler.postDelayed(new Runnable() {
             @Override
             public void run() {
-                if (!sPanelRevealPending) {
-                    return;
-                }
-                sPanelRevealPending = false;
-                HDResponsiveUi.dbg("panel reveal fallback fs=" + sFullscreenActive);
-                if (sFullscreenActive) {
-                    // The fullscreen state never changed (back press was swallowed): retry once.
+                if (sPanelRevealPending) {
+                    sPanelRevealPending = false;
+                    HDResponsiveUi.dbg("panel reveal fallback");
                     try {
-                        activity.onBackPressed();
+                        HDPanelAnimator.setCollapsed(activity, false);
                     } catch (Throwable ignored) {
                     }
-                    return;
-                }
-                try {
-                    HDPanelAnimator.expandInstant(activity);
-                } catch (Throwable ignored) {
                 }
             }
         }, 600L);
@@ -530,9 +489,30 @@ public final class HDPlayerPortraitHelper {
                 sContentSnap = null;
             }
             if (portrait) {
+                // hdUi18Fix: do not fight native fullscreen layout while in fullscreen.
+                if (isFullscreenMode(activity)) {
+                    applyFullscreenLp(activity, coord, content);
+                    return;
+                }
+                if (sHeightDragging || HDVideoHeightDragHelper.isDragging()) {
+                    return;
+                }
+                maintainNonFullscreenHeight(activity, coord);
                 if (!sEntered) {
                     enter(activity, coord, content);
-                } else if (!lpIsPortrait(coord, content)) {
+                }
+                boolean vertVid = isVerticalVideoInActivity(activity);
+                if (vertVid && sCustomVideoH > 0) {
+                    sVideoH = sCustomVideoH;
+                } else if (!vertVid && sCustomVideoH != 0) {
+                    sCustomVideoH = 0;
+                    sVideoH = defaultPortraitVideoH(activity);
+                }
+                if (!sHeightDragging && sLastInnerH != sVideoH) {
+                    sLastInnerH = sVideoH;
+                    applyInnerVideoHeight(coord, sVideoH);
+                }
+                if (!lpIsPortrait(coord, content)) {
                     applyPortraitLp(coord, content);
                 }
             } else if (sEntered) {
@@ -897,44 +877,369 @@ public final class HDPlayerPortraitHelper {
         }
     }
 
+    // --- ui18 helpers ---
+    public static boolean isFullscreenMode(Activity activity) {
+        try {
+            if (sFullscreenActive || HDPanelAnimator.isNativeFullscreen(activity)) {
+                return true;
+            }
+            if (activity != null && (activity.getWindow().getAttributes().flags & android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0) {
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static int defaultPortraitVideoH(Activity activity) {
+        int w = activity.getResources().getDisplayMetrics().widthPixels;
+        int h = activity.getResources().getDisplayMetrics().heightPixels;
+        int videoH = (int) (w * 9f / 16f);
+        int maxH = (int) (h * 0.5f);
+        return videoH > maxH ? maxH : videoH;
+    }
+
+    private static Field sOrientFieldCache;
+    private static long sVertCheckMs;
+    private static boolean sVertCheckVal;
+
+    public static boolean isVerticalVideoInActivity(Activity activity) {
+        long now = SystemClock.uptimeMillis();
+        if (now - sVertCheckMs < 200L) {
+            return sVertCheckVal;
+        }
+        sVertCheckMs = now;
+        sVertCheckVal = computeVerticalVideoInActivity(activity);
+        return sVertCheckVal;
+    }
+
+    private static boolean computeVerticalVideoInActivity(Activity activity) {
+        try {
+            if (activity == null) return false;
+            View coord = activity.findViewById(ID_COORD);
+            Object orient = findOrientFieldFast(coord, 0);
+            return orient != null && "VERTICAL".equals(orient.toString());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static Object findOrientFieldFast(Object obj, int depth) {
+        if (obj == null) return null;
+        if (sOrientFieldCache != null) {
+            try {
+                Object v = findByOwner(obj, sOrientFieldCache.getDeclaringClass(), sOrientFieldCache);
+                if (v != null) return v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return findOrientField(obj, 0);
+    }
+
+    private static Object findByOwner(Object obj, Class<?> owner, Field f) {
+        if (obj == null) return null;
+        if (owner.isInstance(obj)) {
+            try {
+                Object v = f.get(obj);
+                if (v != null) return v;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (obj instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) obj;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                Object r = findByOwner(g.getChildAt(i), owner, f);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private static Object findOrientField(Object obj, int depth) {
+        if (obj == null || depth > 10) return null;
+        Class<?> cls = obj.getClass();
+        while (cls != null && cls != Object.class) {
+            Field[] fs;
+            try { fs = cls.getDeclaredFields(); } catch (Throwable t) { break; }
+            for (Field f : fs) {
+                try {
+                    if ("tv.danmaku.biliplayerv2.DisplayOrientation".equals(f.getType().getName())) {
+                        f.setAccessible(true);
+                        Object v = f.get(obj);
+                        if (v != null) {
+                            sOrientFieldCache = f;
+                            return v;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            cls = cls.getSuperclass();
+        }
+        if (obj instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) obj;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                Object r = findOrientField(g.getChildAt(i), depth + 1);
+                if (r != null) return r;
+            }
+        }
+        return null;
+    }
+
+    private static int sLastInnerH = -1;
+
+    private static boolean sHeightDragging;
+
+    public static void beginHeightDrag(Activity activity) {
+        sHeightDragging = true; // hdUi22ContentFollowDivider
+        try {
+            View coord = activity != null ? activity.findViewById(ID_COORD) : null;
+            View content = activity != null ? activity.findViewById(ID_CONTENT) : null;
+            if (coord != null) applyInnerVideoHeight(coord, sVideoH);
+            if (content != null && content.getParent() instanceof View) {
+                int ph = ((View) content.getParent()).getHeight();
+                if (ph <= 0) {
+                    ph = content.getHeight() + sVideoH;
+                }
+                Object olp = content.getLayoutParams();
+                if (isConstraintLp(olp) && ph > 0) {
+                    ViewGroup.LayoutParams vglp = (ViewGroup.LayoutParams) olp;
+                    vglp.width = 0;
+                    vglp.height = ph;
+                    setIntField(olp, "leftToLeft", PARENT);
+                    setIntField(olp, "leftToRight", UNSET);
+                    setIntField(olp, "rightToRight", PARENT);
+                    setIntField(olp, "rightToLeft", UNSET);
+                    setIntField(olp, "topToTop", UNSET);
+                    setIntField(olp, "topToBottom", ID_COORD);
+                    setIntField(olp, "bottomToBottom", UNSET);
+                    setIntField(olp, "bottomToTop", UNSET);
+                    resolveLp(content, olp);
+                    content.setLayoutParams(vglp);
+                }
+                if (content.getTranslationY() != 0f) {
+                    content.setTranslationY(0f);
+                }
+                if (content.getVisibility() != View.VISIBLE) {
+                    content.setVisibility(View.VISIBLE);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void endHeightDrag() {
+        sHeightDragging = false;
+        try {
+            Activity a = sActivity != null ? sActivity.get() : null;
+            if (a != null && !a.isFinishing() && isActivityPortraitLocal(a) && !isFullscreenMode(a)) {
+                View coord = a.findViewById(ID_COORD);
+                View content = a.findViewById(ID_CONTENT);
+                if (coord != null && content != null) {
+                    if (content.getTranslationY() != 0f) {
+                        content.setTranslationY(0f);
+                    }
+                    applyPortraitLp(coord, content);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean isHeightDragging() {
+        return sHeightDragging;
+    }
+
+    public static void setPortraitVideoHeight(Activity activity, int newH) {
+        if (activity == null || newH <= 0) return;
+        try {
+            sCustomVideoH = newH;
+            sVideoH = newH;
+            View coord = activity.findViewById(ID_COORD);
+            if (coord == null) return;
+            ViewGroup.LayoutParams lp = coord.getLayoutParams();
+            if (lp != null && lp.height != newH) {
+                lp.height = newH;
+                coord.setLayoutParams(lp);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Inner video containers match coordinator size; only writes LP when out of sync. */
+    private static void applyInnerVideoHeight(View coord, int newH) {
+        int[] ids = new int[] { 0x7f093e42, 0x7f093e4b, 0x7f093e43 };
+        for (int id : ids) {
+            View v = coord.findViewById(id);
+            if (v == null) continue;
+            ViewGroup.LayoutParams lp = v.getLayoutParams();
+            if (lp != null && (lp.height != ViewGroup.LayoutParams.MATCH_PARENT || lp.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
+                lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                v.setLayoutParams(lp);
+            }
+        }
+        View va = coord.findViewById(0x7f093e42);
+        if (va != null) {
+            resetAspectNaN(va);
+        }
+    }
+    // --- hdUi20FullscreenLp ---
+    private static long sLastFsLpApply;
+    private static long sLastVertCheck;
+    private static boolean sLastKnownVertical;
+
+    private static boolean isActivityPortraitLocal(Activity activity) {
+        try {
+            Configuration cfg = activity.getResources().getConfiguration();
+            return cfg != null && cfg.orientation == Configuration.ORIENTATION_PORTRAIT;
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private static void applyFullscreenLp(Activity activity, View coord, View content) {
+        long now = SystemClock.uptimeMillis();
+        if (now - sLastFsLpApply < 120L) {
+            return;
+        }
+        sLastFsLpApply = now;
+        try {
+            Object clp = coord.getLayoutParams();
+            if (isConstraintLp(clp)) {
+                ViewGroup.LayoutParams vglp = (ViewGroup.LayoutParams) clp;
+                boolean dirty = vglp.height != 0 || vglp.width != 0
+                        || getIntField(clp, "bottomToBottom") != PARENT
+                        || getIntField(clp, "topToTop") != PARENT
+                        || getIntField(clp, "rightToRight") != PARENT
+                        || getIntField(clp, "leftToLeft") != PARENT
+                        || getIntField(clp, "rightToLeft") != UNSET
+                        || getIntField(clp, "topToBottom") != UNSET;
+                if (dirty) {
+                    vglp.width = 0;
+                    vglp.height = 0;
+                    setIntField(clp, "leftToLeft", PARENT);
+                    setIntField(clp, "leftToRight", UNSET);
+                    setIntField(clp, "rightToRight", PARENT);
+                    setIntField(clp, "rightToLeft", UNSET);
+                    setIntField(clp, "topToTop", PARENT);
+                    setIntField(clp, "topToBottom", UNSET);
+                    setIntField(clp, "bottomToBottom", PARENT);
+                    setIntField(clp, "bottomToTop", UNSET);
+                    resolveLp(coord, clp);
+                    coord.setLayoutParams(vglp);
+                }
+            }
+            if (coord.getVisibility() != View.VISIBLE) {
+                coord.setVisibility(View.VISIBLE);
+            }
+            int[] ids = new int[] { 0x7f093e42, 0x7f093e4b, 0x7f093e43 };
+            for (int id : ids) {
+                View v = coord.findViewById(id);
+                if (v == null) continue;
+                ViewGroup.LayoutParams lp = v.getLayoutParams();
+                if (lp != null && (lp.height != ViewGroup.LayoutParams.MATCH_PARENT || lp.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
+                    lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+                    lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                    v.setLayoutParams(lp);
+                }
+                resetAspectNaN(v);
+            }
+            sLastInnerH = -1;
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void resetAspectNaN(View v) {
+        try {
+            Method m = v.getClass().getMethod("getAspectRatio");
+            Object cur = m.invoke(v);
+            if (cur instanceof Float && !Float.isNaN(((Float) cur).floatValue())) {
+                Method s = v.getClass().getMethod("setAspectRatio", float.class);
+                s.invoke(v, Float.valueOf(Float.NaN));
+            }
+        } catch (Throwable ignored) {
+            try {
+                Method s = v.getClass().getMethod("setAspectRatio", float.class);
+                s.invoke(v, Float.valueOf(Float.NaN));
+            } catch (Throwable ignored2) {
+            }
+        }
+    }
+
+    private static void maintainNonFullscreenHeight(Activity activity, View coord) {
+        try {
+            if (sCustomVideoH > 0) {
+                long now = SystemClock.uptimeMillis();
+                if (now - sLastVertCheck > 400L) {
+                    sLastVertCheck = now;
+                    sLastKnownVertical = isVerticalVideoInActivity(activity);
+                }
+                if (!sLastKnownVertical && sCustomVideoH != 0) {
+                    sCustomVideoH = 0;
+                    sVideoH = defaultPortraitVideoH(activity);
+                    sLastInnerH = -1;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
     private static void applyPortraitLp(View coord, View content) {
+        boolean cChanged = false;
         Object clp = coord.getLayoutParams();
         if (isConstraintLp(clp)) {
             ViewGroup.LayoutParams vglp = (ViewGroup.LayoutParams) clp;
-            vglp.width = 0;
-            vglp.height = sVideoH;
-            setIntField(clp, "leftToLeft", PARENT);
-            setIntField(clp, "leftToRight", UNSET);
-            setIntField(clp, "rightToRight", PARENT);
-            setIntField(clp, "rightToLeft", UNSET);
-            setIntField(clp, "topToTop", PARENT);
-            setIntField(clp, "topToBottom", UNSET);
-            setIntField(clp, "bottomToBottom", UNSET);
-            setIntField(clp, "bottomToTop", UNSET);
-            setFloatField(clp, "horizontalWeight", 0f);
-            setFloatField(clp, "verticalWeight", 0f);
-            setFloatField(clp, "horizontalBias", 0.5f);
-            resolveLp(coord, clp);
-            coord.setLayoutParams(vglp);
+            if (vglp.width != 0 || vglp.height != sVideoH
+                    || getIntField(clp, "leftToLeft") != PARENT || getIntField(clp, "rightToRight") != PARENT
+                    || getIntField(clp, "topToTop") != PARENT || getIntField(clp, "bottomToBottom") != UNSET
+                    || getIntField(clp, "rightToLeft") != UNSET || getIntField(clp, "topToBottom") != UNSET) {
+                vglp.width = 0;
+                vglp.height = sVideoH;
+                setIntField(clp, "leftToLeft", PARENT);
+                setIntField(clp, "leftToRight", UNSET);
+                setIntField(clp, "rightToRight", PARENT);
+                setIntField(clp, "rightToLeft", UNSET);
+                setIntField(clp, "topToTop", PARENT);
+                setIntField(clp, "topToBottom", UNSET);
+                setIntField(clp, "bottomToBottom", UNSET);
+                setIntField(clp, "bottomToTop", UNSET);
+                setFloatField(clp, "horizontalWeight", 0f);
+                setFloatField(clp, "verticalWeight", 0f);
+                setFloatField(clp, "horizontalBias", 0.5f);
+                resolveLp(coord, clp);
+                cChanged = true;
+            }
+            if (cChanged) {
+                coord.setLayoutParams(vglp);
+            }
         }
+        boolean tChanged = false;
         Object lp = content.getLayoutParams();
         if (isConstraintLp(lp)) {
             ViewGroup.LayoutParams vglp = (ViewGroup.LayoutParams) lp;
-            vglp.width = 0;
-            vglp.height = 0;
-            setIntField(lp, "leftToLeft", PARENT);
-            setIntField(lp, "leftToRight", UNSET);
-            setIntField(lp, "rightToRight", PARENT);
-            setIntField(lp, "rightToLeft", UNSET);
-            setIntField(lp, "topToTop", UNSET);
-            setIntField(lp, "topToBottom", ID_COORD);
-            setIntField(lp, "bottomToBottom", PARENT);
-            setIntField(lp, "bottomToTop", UNSET);
-            setFloatField(lp, "horizontalWeight", 0f);
-            setFloatField(lp, "verticalWeight", 0f);
-            setFloatField(lp, "horizontalBias", 0.5f);
-            resolveLp(content, lp);
-            content.setLayoutParams(vglp);
+            if (vglp.width != 0 || vglp.height != 0
+                    || getIntField(lp, "topToBottom") != ID_COORD || getIntField(lp, "bottomToBottom") != PARENT
+                    || getIntField(lp, "leftToLeft") != PARENT || getIntField(lp, "rightToRight") != PARENT
+                    || getIntField(lp, "topToTop") != UNSET || getIntField(lp, "rightToLeft") != UNSET) {
+                vglp.width = 0;
+                vglp.height = 0;
+                setIntField(lp, "leftToLeft", PARENT);
+                setIntField(lp, "leftToRight", UNSET);
+                setIntField(lp, "rightToRight", PARENT);
+                setIntField(lp, "rightToLeft", UNSET);
+                setIntField(lp, "topToTop", UNSET);
+                setIntField(lp, "topToBottom", ID_COORD);
+                setIntField(lp, "bottomToBottom", PARENT);
+                setIntField(lp, "bottomToTop", UNSET);
+                setFloatField(lp, "horizontalWeight", 0f);
+                setFloatField(lp, "verticalWeight", 0f);
+                setFloatField(lp, "horizontalBias", 0.5f);
+                resolveLp(content, lp);
+                tChanged = true;
+            }
+            if (tChanged) {
+                content.setLayoutParams(vglp);
+            }
         }
         if (content.getTranslationX() != 0f) {
             content.setTranslationX(0f);
@@ -942,8 +1247,6 @@ public final class HDPlayerPortraitHelper {
         if (content.getVisibility() != View.VISIBLE) {
             content.setVisibility(View.VISIBLE);
         }
-        coord.requestLayout();
-        content.requestLayout();
     }
 
     private static boolean lpIsPortrait(View coord, View content) {
@@ -996,6 +1299,14 @@ public final class HDPlayerPortraitHelper {
                 if (a == null || a.isFinishing()) {
                     return;
                 }
+                if (isFullscreenMode(a)) {
+                    applyFullscreenLp(a, sCoordRef, sContentRef);
+                    return;
+                }
+                if (sHeightDragging || HDVideoHeightDragHelper.isDragging()) {
+                    return;
+                }
+                maintainNonFullscreenHeight(a, sCoordRef);
                 syncPages();
                 hideById(a, ID_UNDER);
                 if (lpIsPortrait(sCoordRef, sContentRef)) {
@@ -1236,10 +1547,30 @@ public final class HDPlayerPortraitHelper {
         return lp != null && CLS_LP.equals(lp.getClass().getName());
     }
 
+    // hdUi21SmoothHeight: cached LayoutParams fields (avoids Class.getField linear scan per call)
+    private static final java.util.Map<String, Field> sLpFields = new java.util.HashMap<String, Field>();
+    private static final java.util.Set<String> sLpFieldsMiss = new java.util.HashSet<String>();
+
+    private static synchronized Field cachedLpField(Class<?> cls, String name) {
+        String key = cls.getName() + "#" + name;
+        if (sLpFieldsMiss.contains(key)) return null;
+        Field f = sLpFields.get(key);
+        if (f != null) return f;
+        try {
+            f = cls.getField(name);
+            f.setAccessible(true);
+            sLpFields.put(key, f);
+            return f;
+        } catch (Throwable t) {
+            sLpFieldsMiss.add(key);
+            return null;
+        }
+    }
+
     private static int getIntField(Object target, String name) {
         try {
-            Field f = target.getClass().getField(name);
-            return f.getInt(target);
+            Field f = cachedLpField(target.getClass(), name);
+            return f != null ? f.getInt(target) : UNSET;
         } catch (Throwable t) {
             return UNSET;
         }
@@ -1247,8 +1578,8 @@ public final class HDPlayerPortraitHelper {
 
     private static float getFloatField(Object target, String name) {
         try {
-            Field f = target.getClass().getField(name);
-            return f.getFloat(target);
+            Field f = cachedLpField(target.getClass(), name);
+            return f != null ? f.getFloat(target) : 0f;
         } catch (Throwable t) {
             return 0f;
         }
@@ -1256,16 +1587,16 @@ public final class HDPlayerPortraitHelper {
 
     private static void setIntField(Object target, String name, int value) {
         try {
-            Field f = target.getClass().getField(name);
-            f.setInt(target, value);
+            Field f = cachedLpField(target.getClass(), name);
+            if (f != null) f.setInt(target, value);
         } catch (Throwable ignored) {
         }
     }
 
     private static void setFloatField(Object target, String name, float value) {
         try {
-            Field f = target.getClass().getField(name);
-            f.setFloat(target, value);
+            Field f = cachedLpField(target.getClass(), name);
+            if (f != null) f.setFloat(target, value);
         } catch (Throwable ignored) {
         }
     }

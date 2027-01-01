@@ -144,14 +144,29 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py; do
   "$PY" "scripts/$s"
 done
 
 fi
 # Incremental idempotent ui16/ui17 follow-up patches (also run on already-patched trees)
-"$PY" scripts/apply_ui16_fixes.py
-"$PY" scripts/apply_ui17_fixes.py
+# ui26 reverts the ui12/ui14/ui16/ui24/ui25 panel-animation experiments back to the initial
+# translationX drawer; once ui26 is present, do not re-apply those older animation patches
+# (they would transiently overwrite the reverted Java helpers).
+if grep -qF "hdUi26RevertAnim" scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java 2>/dev/null; then
+  echo "[repro] ui26 panel-animation revert present; skipping ui16-ui25 incremental re-application"
+else
+  "$PY" scripts/apply_ui16_fixes.py
+  "$PY" scripts/apply_ui17_fixes.py
+  "$PY" scripts/apply_ui18_fixes.py
+  "$PY" scripts/apply_ui19_fixes.py
+  "$PY" scripts/apply_ui20_fixes.py
+  "$PY" scripts/apply_ui21_fixes.py
+  "$PY" scripts/apply_ui22_fixes.py
+  "$PY" scripts/apply_ui24_fixes.py
+  "$PY" scripts/apply_ui25_fixes.py
+fi
+"$PY" scripts/apply_ui26_fixes.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   echo "== [4/5] Workspace marker verification (30 checks) =="
   T="work/apktool-out"; FAIL=0
@@ -178,7 +193,7 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "14 WebView Mobile UA (ui4)" "smali_classes6/com/bilibili/lib/biliweb/j.smali" "withMobileUa"
   need "15 mine sidebar gesture (ui5)" "smali_classes16/tv/danmaku/bili/MainActivityV2.smali" "HDMineSidebarSwipeHelper"
   need "16 fullscreen button landscape (ui6)" "smali_classes23/com/bilibili/app/gemini/player/widget/story/GeminiPlayerFullscreenWidget.smali" "onPlayerFullscreenClick"
-  need "16b fullscreen click wrapper (ui12)" "smali_classes23/com/bilibili/app/gemini/player/widget/story/GeminiPlayerFullscreenWidget.smali" "hdClickImpl"
+  if grep -qF ".method public onClick(Landroid/view/View;)V" "$T/smali_classes23/com/bilibili/app/gemini/player/widget/story/GeminiPlayerFullscreenWidget.smali" && ! grep -qF "hdClickImpl" "$T/smali_classes23/com/bilibili/app/gemini/player/widget/story/GeminiPlayerFullscreenWidget.smali"; then echo "  ok   16b fullscreen onClick restored (ui26 revert)"; else echo "  MISS 16b fullscreen onClick restored (ui26 revert)" >&2; FAIL=1; fi
   need "17 exit fullscreen restore (ui6)" "smali_classes9/nq1/a.smali" "onScreenStateFullscreen"
   need "17b mine sidebar pad by orientation (ui3)" "smali_classes16/tv/danmaku/bilibilihd/ui/main/mine/HdMineSidebarController.smali" "mineContentPadDp"
   need "17c live home portrait 3-col (ui3)" "smali_classes4/com/bilibili/bililive/videoliveplayer/ui/live/home/LiveHomeFragment.smali" "HDUiOrientationHelper;->isPortrait"
@@ -190,8 +205,15 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "21b comment picture icon force show (ui13)" "smali_classes23/com/bilibili/app/comment3/input/e.smali" "hdUi13ForcePicIcon"
   need "21c comment image uploader fallback (ui15)" "smali_classes23/com/bilibili/app/comm/opus/lightpublish/page/comment/reducer/CommentSubmitReducerKt.smali" "HDCommentImageUploader"
   need "21d picture comment request identity (ui15)" "smali_classes8/com/bilibili/okretro/interceptor/DefaultRequestInterceptor.smali" "hdUi15PicIdentity"
-  if grep -qF "hdUi14NativeRepoV5" "scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java" 2>/dev/null; then echo "  ok   21e panel native repo switch (ui16)"; else echo "  MISS 21e panel native repo switch (ui16)" >&2; FAIL=1; fi
+  if grep -qF "hdUi26RevertAnim" "scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java" 2>/dev/null && grep -qF "DURATION_MS = 280L" "scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java" && ! grep -qF "native switch ok" "scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java"; then echo "  ok   21e panel translationX drawer restored (ui26 revert)"; else echo "  MISS 21e panel translationX drawer restored (ui26 revert)" >&2; FAIL=1; fi
   if grep -qF "hdWinH * 0.8f" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java" 2>/dev/null; then echo "  ok   21f bottom 1/5 seek zone (ui17)"; else echo "  MISS 21f bottom 1/5 seek zone (ui17)" >&2; FAIL=1; fi
+  need "21g portrait height drag safe touch hook (ui18)" "smali_classes9/com/bilibili/ship/theseus/hd/detail/HDUnitedBizDetailsActivity.smali" "if-nez v0, :cond_ui19_drag_consumed"
+  if grep -qF "hdUi20FullscreenLp" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" 2>/dev/null; then echo "  ok   21h fullscreen viewport fill (ui20)"; else echo "  MISS 21h fullscreen viewport fill (ui20)" >&2; FAIL=1; fi
+  if grep -qF "hdUi21SmoothHeightDrag" "scripts/java/tv/danmaku/bilibilihd/ui/HDVideoHeightDragHelper.java" 2>/dev/null; then echo "  ok   21i smooth slop-deferred height drag (ui21)"; else echo "  MISS 21i smooth height drag (ui21)" >&2; FAIL=1; fi
+  if grep -qF "hdUi22ContentFollowDivider" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" 2>/dev/null; then echo "  ok   21j content follows divider & screen bottom (ui22)"; else echo "  MISS 21j content follow divider (ui22)" >&2; FAIL=1; fi
+  if grep -qF "hdUi24OrientSync" "scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java" 2>/dev/null && grep -qF "isInOrientationTransition" "scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java"; then echo "  ok   21k orientation state sync guard (ui24)"; else echo "  MISS 21k orientation sync (ui24)" >&2; FAIL=1; fi
+  if grep -qF "hdUi26RevertAnim" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java" 2>/dev/null && grep -qF "slop = 32f * density" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java" && ! grep -qF "hdUi25FollowDrag" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java"; then echo "  ok   21l initial 32dp panel swipe restored (ui26 revert)"; else echo "  MISS 21l initial panel swipe (ui26 revert)" >&2; FAIL=1; fi
+  if grep -qF "hdUi26RevertAnim" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" 2>/dev/null && ! grep -qF "interceptFullscreenClick" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" && ! grep -qF "restorePanelLayoutAfterFullscreen" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java"; then echo "  ok   21m initial panel swipe flow restored (ui26 revert)"; else echo "  MISS 21m initial panel swipe flow (ui26 revert)" >&2; FAIL=1; fi
   HEX="$(od -An -tx1 -j 36256 -N 8 "$T/lib/arm64-v8a/libbili.so" | tr -d ' \n')"
   if [ "$HEX" = "00008052c0035fd6" ]; then echo "  ok   22 libbili.so anti-exit bytes"; else echo "  MISS 22 libbili.so bytes (got ${HEX})" >&2; FAIL=1; fi
   for d in orig_ui2_backup orig_ui3_backup; do

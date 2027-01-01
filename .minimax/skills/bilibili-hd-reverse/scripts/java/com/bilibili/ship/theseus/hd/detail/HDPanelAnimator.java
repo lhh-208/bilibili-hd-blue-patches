@@ -1,220 +1,395 @@
 package com.bilibili.ship.theseus.hd.detail;
 
+import android.animation.Animator;
 import android.animation.ValueAnimator;
 import android.app.Activity;
-import android.graphics.Bitmap;
-import android.graphics.Canvas;
-import android.util.Log;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.ViewTreeObserver;
-import android.view.animation.PathInterpolator;
-import android.widget.ImageView;
+import android.view.animation.DecelerateInterpolator;
 
-import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.IdentityHashMap;
 import java.util.Map;
 
 /**
- * Native ScreenState-repository backed panel switch with card-ghost bridge.
- * hdUi14NativeRepoV5
+ * Drawer animation for the HD video detail right-hand intro panel.
  *
- * - Delegates switching to native screenstate repository: e() switchToFullscreen (full-width),
- *   g() switchToHalfscreen (two columns). Video content scales proportionally via player itself.
- * - Eliminates the 1-2 frame black card-sized hole during collapse: native e() hides content first
- *   and widens video 1-2 frames later. Before calling e() we snapshot the ordinary card View via
- *   View.draw() into an ImageView placed at the exact same position above it. Once coord reaches
- *   full width, the card ghost fades out over 120ms, so the card slot is never exposed as black.
- * - Zero per-frame relayout, zero video transform.
+ * The panel (content_container) slides horizontally with translationX only (a draw-time property that
+ * never triggers layout), while the coordinator stays in the full-width LayoutParams state that the
+ * app itself also uses (width=0, leftToLeft=parent, rightToRight=parent, weight=0). This avoids the
+ * app's own updateContainerSize() flow resetting an animated LP width back to 0 mid-animation.
+ *
+ * Geometry when the coordinator is full-width (parentW = fullW, panel width = cw):
+ *   content base layout left = fullW - cw/2  (bias 0.5 between coordinator.right and parent.right)
+ *   expanded visual left     = fullW - cw
+ *   collapsed visual left    = fullW      (completely off-screen to the right)
+ *   txExpand   = (fullW - cw) - baseLeft
+ *   txCollapse = fullW - baseLeft + 1
+ *
+ * Collapse: set coordinator to full-width LP once, shift content by txExpand so its on-screen
+ * position stays put, then animate translationX txExpand -> txCollapse; at the end hide content and
+ * apply the stable collapsed LP. Expand: keep coordinator full-width, show content at txCollapse
+ * (off-screen), animate translationX txCollapse -> txExpand; at the end apply the stable expanded LP
+ * (coordinator weight 5.0 + rightToLeft=content), which snaps the video area back to fullW - cw while
+ * the panel is already in place covering the remaining cw pixels.
+ *
+ * hdUi26RevertAnim: restored to the initial translationX drawer animation (ui12/14/16/25 reverted).
+ * ConstraintLayout$LayoutParams fields are accessed via reflection so this class only depends on
+ * the Android SDK at compile time (lives in the extra classesN.dex).
  */
-public final class HDPanelAnimator {
+public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListener, Animator.AnimatorListener {
 
     private static final int ID_CONTENT = 0x7f090931;
     private static final int ID_COORD = 0x7f090978;
-    private static final String REPO_IFACE = "com.bilibili.ship.theseus.united.page.screenstate.d";
+    private static final long DURATION_MS = 280L;
+    private static final float DEFAULT_BIAS = 0.5f;
 
+    private static ValueAnimator sAnimator;
+    private static View sCoord;
+    private static View sContent;
+    private static ViewGroup.LayoutParams sCoordLp;
+    private static boolean sTargetCollapsed;
+
+    // ---- hdUi26RevertAnim: read-only native fullscreen probe kept for ui18-22 portrait layout ----
+    private static final String REPO_IFACE = "com.bilibili.ship.theseus.united.page.screenstate.d";
     private static WeakReference<Activity> sRepoAct;
     private static Object sRepoObj;
 
-    private static ImageView sGhost;
-    private static ViewGroup sGhostParent;
-    private static ValueAnimator sGhostAnim;
+
+    // Metrics cached for the running animation (recomputed on every fresh setCollapsed).
+    private static int sFullW;
+    private static int sCw;
+    private static int sBaseLeft;
+    private static float sTxExpand;
+    private static float sTxCollapse;
 
     private HDPanelAnimator() {
     }
 
     public static void setCollapsed(Activity activity, boolean collapse) {
-        if (activity == null || tv.danmaku.bilibilihd.ui.HDResponsiveUi.isPortrait()) {
+        if (activity == null) {
             return;
         }
-        final View content = activity.findViewById(ID_CONTENT);
-        final View coord = activity.findViewById(ID_COORD);
+        if (tv.danmaku.bilibilihd.ui.HDResponsiveUi.isActivityConfigPortrait(activity)) {
+            // The panel is not a side drawer in portrait (the player page splits vertically).
+            return;
+        }
+        View content = activity.findViewById(ID_CONTENT);
+        View coord = activity.findViewById(ID_COORD);
+        if (content == null || coord == null) {
+            return;
+        }
+        if (!isConstraintLp(coord.getLayoutParams()) || !isConstraintLp(content.getLayoutParams())) {
+            return;
+        }
+        View parent = (coord.getParent() instanceof View) ? (View) coord.getParent() : null;
+        if (parent == null) {
+            cancelRunning();
+            applyStable(content, coord, collapse);
+            return;
+        }
 
-        if (collapse && content != null && coord != null && content.getVisibility() == View.VISIBLE) {
-            startCardGhost(content, coord);
+        int fullW = parent.getWidth();
+        int cw = stableContentWidth(content);
+        if (fullW <= 0 || cw <= 0 || cw >= fullW) {
+            // Not laid out yet (or unusable dimensions): fall back to the original immediate switch.
+            cancelRunning();
+            applyStable(content, coord, collapse);
+            return;
+        }
+
+        ValueAnimator running = sAnimator;
+        if (running != null) {
+            boolean oldTarget = sTargetCollapsed;
+            float curTx = content.getTranslationX();
+            int oldFullW = sFullW;
+            int oldCw = sCw;
+            int oldBaseLeft = sBaseLeft;
+            float oldTxExpand = sTxExpand;
+            float oldTxCollapse = sTxCollapse;
+            // Detach first so cancel()'s onAnimationEnd does not apply the old target state.
+            sAnimator = null;
+            sCoord = null;
+            sContent = null;
+            sCoordLp = null;
+            running.cancel();
+            if (oldTarget == collapse) {
+                // Already heading to the requested state: finish immediately at the stable end state.
+                applyStable(content, coord, collapse);
+                return;
+            }
+            if (oldFullW == fullW && oldCw == cw && oldCw > 0) {
+                // Reverse direction from the current translationX towards the other endpoint.
+                float targetTx = collapse ? oldTxCollapse : oldTxExpand;
+                startAnim(content, coord, collapse, curTx, targetTx,
+                        oldFullW, oldCw, oldBaseLeft, oldTxExpand, oldTxCollapse);
+                return;
+            }
+            // Metrics changed mid-flight: snap to the old target's stable state and handle as a fresh call.
+            applyStable(content, coord, oldTarget);
+        }
+
+        boolean currentlyExpanded = content.getVisibility() == View.VISIBLE;
+        if (collapse != currentlyExpanded) {
+            // Already in the requested state (expanded: content VISIBLE; collapsed: content GONE).
+            applyStable(content, coord, collapse);
+            return;
+        }
+
+        int baseLeft = fullW - cw / 2;
+        float txCollapse = (float) (fullW - baseLeft + 1);
+        float txExpand;
+        if (collapse) {
+            // Currently expanded: use the panel's current layout left if it looks sane so the visual
+            // start position does not move when the coordinator switches to full width.
+            int expandedLeft = fullW - cw;
+            int cl = content.getLeft();
+            if (cl > 0 && cl < fullW && cl != baseLeft) {
+                expandedLeft = cl;
+            }
+            txExpand = (float) (expandedLeft - baseLeft);
+            startAnim(content, coord, true, txExpand, txCollapse,
+                    fullW, cw, baseLeft, txExpand, txCollapse);
         } else {
-            clearGhost();
-        }
-
-        Object repo = findRepo(activity);
-        if (repo != null) {
-            try {
-                Method m = repo.getClass().getMethod(collapse ? "e" : "g");
-                m.setAccessible(true);
-                m.invoke(repo);
-                Log.i("ui14repo", "native switch ok: repo=" + repo.getClass().getName() + " method=" + (collapse ? "e" : "g"));
-                if (collapse && coord != null) {
-                    scheduleGhostRelease(coord);
-                }
-                return;
-            } catch (Throwable t) {
-                Log.w("ui14repo", "native invoke failed, fallback: " + t);
-            }
-        }
-        clearGhost();
-        applyStableNow(content, coord, collapse);
-    }
-
-    public static void expandInstant(Activity activity) {
-        setCollapsed(activity, false);
-    }
-
-    public static void abort() {
-        clearGhost();
-    }
-
-    /** Snapshot ordinary card View into an overlay ImageView sitting on top of it. */
-    private static void startCardGhost(View content, View coord) {
-        clearGhost();
-        try {
-            int w = content.getWidth();
-            int h = content.getHeight();
-            if (w <= 0 || h <= 0 || !(content.getParent() instanceof ViewGroup)) {
-                return;
-            }
-            Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
-            Canvas c = new Canvas(bmp);
-            content.draw(c);
-
-            ImageView img = new ImageView(content.getContext());
-            img.setImageBitmap(bmp);
-            img.setScaleType(ImageView.ScaleType.FIT_XY);
-            ViewGroup parent = (ViewGroup) content.getParent();
-            ViewGroup.LayoutParams lp = new ViewGroup.LayoutParams(w, h);
-            int idx = parent.indexOfChild(content);
-            parent.addView(img, idx + 1, lp);
-
-            sGhost = img;
-            sGhostParent = parent;
-
-            final int[] cLoc = new int[2];
-            final int[] pLoc = new int[2];
-            // Position exact in pre-draw after layout using translation only (no extra layout pass).
-            content.getViewTreeObserver().addOnPreDrawListener(new ViewTreeObserver.OnPreDrawListener() {
-                @Override
-                public boolean onPreDraw() {
-                    try {
-                        content.getViewTreeObserver().removeOnPreDrawListener(this);
-                    } catch (Throwable ignored) {
-                    }
-                    if (sGhost != null && sGhost.getParent() != null) {
-                        content.getLocationInWindow(cLoc);
-                        ((View) sGhost.getParent()).getLocationInWindow(pLoc);
-                        sGhost.setTranslationX(cLoc[0] - pLoc[0] - sGhost.getLeft());
-                        sGhost.setTranslationY(cLoc[1] - pLoc[1] - sGhost.getTop());
-                    }
-                    return true;
-                }
-            });
-            content.getLocationInWindow(cLoc);
-            parent.getLocationInWindow(pLoc);
-            img.setTranslationX(cLoc[0] - pLoc[0] - img.getLeft());
-            img.setTranslationY(cLoc[1] - pLoc[1] - img.getTop());
-        } catch (Throwable t) {
-            clearGhost();
+            // Currently collapsed (content GONE): derive both endpoints from the layout geometry.
+            txExpand = (float) ((fullW - cw) - baseLeft);
+            startAnim(content, coord, false, txCollapse, txExpand,
+                    fullW, cw, baseLeft, txExpand, txCollapse);
         }
     }
 
-    private static void scheduleGhostRelease(final View coord) {
-        final ViewGroup.LayoutParams dummy = null;
-        ValueAnimator poll = ValueAnimator.ofFloat(0f, 1f);
-        poll.setDuration(320L);
-        final int fullW = (coord.getParent() instanceof View) ? ((View) coord.getParent()).getWidth() : 2560;
-        poll.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            @Override
-            public void onAnimationUpdate(ValueAnimator animation) {
-                if (sGhost == null || sGhost.getParent() == null) {
-                    return;
-                }
-                float t = (Float) animation.getAnimatedValue();
-                if (coord.getWidth() >= fullW - 12 || t >= 0.98f) {
-                    fadeOutGhost();
-                }
-            }
-        });
-        sGhostAnim = poll;
-        poll.start();
-    }
-
-    private static void fadeOutGhost() {
-        final ImageView img = sGhost;
-        if (img == null || img.getParent() == null) {
-            clearGhost();
+    private static void startAnim(View content, View coord, boolean collapse, float fromTx, float toTx,
+            int fullW, int cw, int baseLeft, float txExpand, float txCollapse) {
+        // Keep the panel's original LP bias so the base layout left is fullW - cw/2 while the
+        // coordinator is full-width.
+        ViewGroup.LayoutParams contentLp = content.getLayoutParams();
+        if (!isConstraintLp(contentLp)) {
+            applyStable(content, coord, collapse);
             return;
         }
-        // Detach from polling animator reference before starting fade.
-        ValueAnimator prev = sGhostAnim;
-        sGhostAnim = null;
-        if (prev != null) {
-            prev.cancel();
-        }
-        ValueAnimator fade = ValueAnimator.ofFloat(img.getAlpha(), 0f);
-        fade.setDuration(110L);
-        fade.setInterpolator(new PathInterpolator(0.2f, 0f, 0f, 1f));
-        fade.addUpdateListener(new ValueAnimator.AnimatorUpdateListener() {
-            @Override
-            public void onAnimationUpdate(ValueAnimator animation) {
-                img.setAlpha((Float) animation.getAnimatedValue());
-            }
-        });
-        fade.addListener(new android.animation.AnimatorListenerAdapter() {
-            @Override
-            public void onAnimationEnd(android.animation.Animator animation) {
-                if (sGhost == img) {
-                    clearGhost();
-                }
-            }
-        });
-        sGhostAnim = fade;
-        fade.start();
+        setFloatField(contentLp, "horizontalBias", DEFAULT_BIAS);
+        content.setLayoutParams(contentLp);
+        content.setVisibility(View.VISIBLE);
+
+        // Coordinator stays in the app-approved full-width state for the whole animation.
+        applyFullWidthLp(coord);
+
+        content.setTranslationX(fromTx);
+
+        sCoord = coord;
+        sContent = content;
+        sCoordLp = coord.getLayoutParams();
+        sTargetCollapsed = collapse;
+        sFullW = fullW;
+        sCw = cw;
+        sBaseLeft = baseLeft;
+        sTxExpand = txExpand;
+        sTxCollapse = txCollapse;
+
+        ValueAnimator anim = ValueAnimator.ofFloat(fromTx, toTx);
+        anim.setDuration(DURATION_MS);
+        anim.setInterpolator(new DecelerateInterpolator());
+        HDPanelAnimator listener = new HDPanelAnimator();
+        anim.addUpdateListener(listener);
+        anim.addListener(listener);
+        sAnimator = anim;
+        anim.start();
     }
 
-    private static void clearGhost() {
-        ValueAnimator a = sGhostAnim;
-        sGhostAnim = null;
-        if (a != null) {
-            a.cancel();
+    @Override
+    public void onAnimationUpdate(ValueAnimator animation) {
+        if (animation == null || animation != sAnimator) {
+            return;
         }
-        ImageView img = sGhost;
-        sGhost = null;
-        if (img != null) {
-            if (img.getParent() instanceof ViewGroup) {
-                ((ViewGroup) img.getParent()).removeView(img);
-            }
-            Object d = img.getDrawable();
-            img.setImageDrawable(null);
-            if (d instanceof android.graphics.drawable.BitmapDrawable) {
-                Bitmap b = ((android.graphics.drawable.BitmapDrawable) d).getBitmap();
-                if (b != null && !b.isRecycled()) {
-                    try { b.recycle(); } catch (Throwable ignored) { }
-                }
-            }
+        View coord = sCoord;
+        View content = sContent;
+        if (coord == null || content == null) {
+            sAnimator = null;
+            sCoord = null;
+            sContent = null;
+            sCoordLp = null;
+            return;
+        }
+        Object value = animation.getAnimatedValue();
+        if (!(value instanceof Float)) {
+            return;
+        }
+        float tx = ((Float) value).floatValue();
+        // Guard: keep the coordinator in full-width LP even if app logic touched its LayoutParams.
+        ViewGroup.LayoutParams lp = coord.getLayoutParams();
+        if (lp == null || lp != sCoordLp || lp.width != 0) {
+            applyFullWidthLp(coord);
+            sCoordLp = coord.getLayoutParams();
+        }
+        content.setTranslationX(tx);
+    }
+
+    @Override
+    public void onAnimationStart(Animator animation) {
+    }
+
+    @Override
+    public void onAnimationEnd(Animator animation) {
+        if (animation != null && animation == sAnimator) {
+            finishCurrent();
         }
     }
 
+    @Override
+    public void onAnimationCancel(Animator animation) {
+    }
+
+    @Override
+    public void onAnimationRepeat(Animator animation) {
+    }
+
+    /** Stops a running animation immediately without applying any end state. */
+    public static void abort() {
+        ValueAnimator running = sAnimator;
+        sAnimator = null;
+        sCoord = null;
+        sContent = null;
+        sCoordLp = null;
+        if (running != null) {
+            running.cancel();
+        }
+    }
+
+    private static void cancelRunning() {
+        ValueAnimator running = sAnimator;
+        if (running != null) {
+            sAnimator = null;
+            sCoord = null;
+            sContent = null;
+            sCoordLp = null;
+            running.cancel();
+        }
+    }
+
+    private static void finishCurrent() {
+        View coord = sCoord;
+        View content = sContent;
+        boolean target = sTargetCollapsed;
+        sAnimator = null;
+        sCoord = null;
+        sContent = null;
+        sCoordLp = null;
+        if (coord != null && content != null) {
+            applyStable(content, coord, target);
+        }
+    }
+
+    /** Coordinator LP for the app-approved full-width (collapsed) state. */
+    private static void applyFullWidthLp(View coord) {
+        ViewGroup.LayoutParams lp = coord.getLayoutParams();
+        if (!isConstraintLp(lp)) {
+            return;
+        }
+        lp.width = 0;
+        setIntField(lp, "leftToLeft", 0);
+        setIntField(lp, "leftToRight", -1);
+        setIntField(lp, "rightToRight", 0);
+        setIntField(lp, "rightToLeft", -1);
+        setFloatField(lp, "horizontalWeight", 0f);
+        setFloatField(lp, "horizontalBias", DEFAULT_BIAS);
+        resolveLp(coord, lp);
+        coord.setLayoutParams(lp);
+    }
+
+    /** Re-applies the original stable LayoutParams for the requested state (expanded / collapsed). */
+    private static void applyStable(View content, View coord, boolean collapse) {
+        if (content == null || coord == null) {
+            return;
+        }
+        ViewGroup.LayoutParams lp = coord.getLayoutParams();
+        ViewGroup.LayoutParams clp = content.getLayoutParams();
+        if (!isConstraintLp(lp) || !isConstraintLp(clp)) {
+            return;
+        }
+        content.setTranslationX(0f);
+        setFloatField(clp, "horizontalBias", DEFAULT_BIAS);
+        content.setLayoutParams(clp);
+        lp.width = 0;
+        if (collapse) {
+            content.setVisibility(View.GONE);
+            setIntField(lp, "leftToLeft", 0);
+            setIntField(lp, "leftToRight", -1);
+            setIntField(lp, "rightToRight", 0);
+            setIntField(lp, "rightToLeft", -1);
+            setFloatField(lp, "horizontalWeight", 0f);
+            setFloatField(lp, "horizontalBias", DEFAULT_BIAS);
+        } else {
+            content.setVisibility(View.VISIBLE);
+            setIntField(lp, "leftToLeft", 0);
+            setIntField(lp, "leftToRight", -1);
+            setIntField(lp, "rightToRight", 0);
+            setIntField(lp, "rightToLeft", ID_CONTENT);
+            setFloatField(lp, "horizontalWeight", 5.0f);
+            setFloatField(lp, "horizontalBias", DEFAULT_BIAS);
+        }
+        resolveLp(coord, lp);
+        coord.setLayoutParams(lp);
+        coord.requestLayout();
+        content.requestLayout();
+    }
+
+    private static boolean isConstraintLp(Object lp) {
+        return lp != null
+                && "androidx.constraintlayout.widget.ConstraintLayout$LayoutParams".equals(lp.getClass().getName());
+    }
+
+    private static int stableContentWidth(View content) {
+        int w = content.getWidth();
+        if (w > 0) {
+            return w;
+        }
+        w = content.getMeasuredWidth();
+        if (w > 0) {
+            return w;
+        }
+        ViewGroup.LayoutParams lp = content.getLayoutParams();
+        if (lp != null && lp.width > 0) {
+            return lp.width;
+        }
+        return sCw;
+    }
+
+    private static void setIntField(Object target, String name, int value) {
+        try {
+            Field field = target.getClass().getField(name);
+            field.setInt(target, value);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void setFloatField(Object target, String name, float value) {
+        try {
+            Field field = target.getClass().getField(name);
+            field.setFloat(target, value);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void resolveLp(View view, ViewGroup.LayoutParams lp) {
+        try {
+            Method method = lp.getClass().getMethod("resolveLayoutDirection", int.class);
+            method.invoke(lp, view.getLayoutDirection());
+        } catch (Throwable ignored) {
+        }
+    }
+    public static boolean isNativeFullscreen(Activity activity) {
+        try {
+            Object repo = findRepo(activity);
+            if (repo != null) {
+                Object st = repo.getClass().getMethod("h").invoke(repo);
+                return st != null && st.toString().contains("isFullscreen=true");
+            }
+        } catch (Throwable ignored) { }
+        return false;
+    }
     private static Object findRepo(Activity act) {
         if (act == null) {
             return null;
@@ -317,67 +492,5 @@ public final class HDPanelAnimator {
             c = c.getSuperclass();
         }
         return false;
-    }
-
-    private static void applyStableNow(View content, View coord, boolean collapse) {
-        if (content == null || coord == null) {
-            return;
-        }
-        ViewGroup.LayoutParams lp = coord.getLayoutParams();
-        ViewGroup.LayoutParams clp = content.getLayoutParams();
-        if (lp == null || clp == null) {
-            return;
-        }
-        content.setTranslationX(0f);
-        content.setScaleX(1f);
-        content.setScaleY(1f);
-        coord.setScaleX(1f);
-        coord.setScaleY(1f);
-        setFloatField(clp, "horizontalBias", 0.5f);
-        content.setLayoutParams(clp);
-        lp.width = 0;
-        if (collapse) {
-            content.setVisibility(View.GONE);
-            setIntField(lp, "leftToLeft", 0);
-            setIntField(lp, "leftToRight", -1);
-            setIntField(lp, "rightToRight", 0);
-            setIntField(lp, "rightToLeft", -1);
-            setFloatField(lp, "horizontalWeight", 0f);
-            setFloatField(lp, "horizontalBias", 0.5f);
-        } else {
-            content.setVisibility(View.VISIBLE);
-            setIntField(lp, "leftToLeft", 0);
-            setIntField(lp, "leftToRight", -1);
-            setIntField(lp, "rightToRight", 0);
-            setIntField(lp, "rightToLeft", ID_CONTENT);
-            setFloatField(lp, "horizontalWeight", 5.0f);
-            setFloatField(lp, "horizontalBias", 0.5f);
-        }
-        resolveLp(coord, lp);
-        coord.setLayoutParams(lp);
-        coord.requestLayout();
-        content.requestLayout();
-    }
-
-    private static void setIntField(Object target, String name, int value) {
-        try {
-            target.getClass().getField(name).setInt(target, value);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static void setFloatField(Object target, String name, float value) {
-        try {
-            target.getClass().getField(name).setFloat(target, value);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static void resolveLp(View view, ViewGroup.LayoutParams lp) {
-        try {
-            Method method = lp.getClass().getMethod("resolveLayoutDirection", int.class);
-            method.invoke(lp, view.getLayoutDirection());
-        } catch (Throwable ignored) {
-        }
     }
 }

@@ -22,6 +22,9 @@ import java.util.ArrayList;
  *    player's seek gesture. If the finger stays still (no direction decided), the held events are
  *    flushed to the normal touch pipeline after LONG_PRESS_FLUSH_MS so that the player's long-press
  *    2x speed gesture keeps working.
+ *
+ * hdUi26RevertAnim: restored to the initial 32dp-slop swipe triggered panel animation
+ * (ui12/14/16/25 panel-animation changes reverted; ui17 bottom-1/5 and ui24 orientation guards kept).
  */
 public final class HDIntroSwipeHelper {
 
@@ -37,7 +40,7 @@ public final class HDIntroSwipeHelper {
     private static boolean panelDir;
     private static boolean expanded;
     private static boolean replaying;
-    private static boolean directReplay;
+    private static boolean directReplay; // hdUi24OrientSync
     private static float downX;
     private static float downY;
     private static float slop;
@@ -165,8 +168,12 @@ public final class HDIntroSwipeHelper {
         if (activity == null || ev == null) {
             return false;
         }
-        if (HDResponsiveUi.isPortrait()) {
-            HDResponsiveUi.dbg("swipe ignore: portrait");
+        if (HDResponsiveUi.isActivityConfigPortrait(activity)) {
+            HDResponsiveUi.dbg("swipe ignore: activity portrait");
+            return false;
+        }
+        if (HDResponsiveUi.isInOrientationTransition()) {
+            HDResponsiveUi.dbg("swipe ignore: orientation transition settling");
             return false;
         }
 
@@ -191,12 +198,10 @@ public final class HDIntroSwipeHelper {
 
             View content = activity.findViewById(ID_CONTENT);
             if (content == null) {
-                HDResponsiveUi.dbg("swipe ignore: content null");
                 return false;
             }
             View coord = activity.findViewById(ID_COORD);
             if (coord == null) {
-                HDResponsiveUi.dbg("swipe ignore: coord null");
                 return false;
             }
 
@@ -212,7 +217,7 @@ public final class HDIntroSwipeHelper {
             } catch (Throwable t) {
                 return false;
             }
-            slop = 18f * density; // hdUi14SmoothPanel
+            slop = 32f * density;
             dirSlop = 8f * density;
 
             boolean eligible;
@@ -226,11 +231,9 @@ public final class HDIntroSwipeHelper {
                 eligible = true;
             }
             if (!eligible) {
-                HDResponsiveUi.dbg("swipe down ineligible x=" + x + " expanded=" + expanded);
                 return false;
             }
 
-            HDResponsiveUi.dbg("swipe down x=" + x + " expanded=" + expanded + " vis=" + content.getVisibility());
             tracking = true;
             trackedActivity = activity;
             addHeld(ev);
@@ -239,6 +242,17 @@ public final class HDIntroSwipeHelper {
             } catch (Throwable ignored) {
             }
             return true;
+        }
+
+        if (HDResponsiveUi.isInOrientationTransition()) {
+            if (tracking) {
+                tracking = false;
+                triggered = false;
+                panelDir = false;
+                try { cancelFlush(); } catch (Throwable ignored) {}
+                discardHeld();
+            }
+            return false;
         }
 
         if (!tracking) {

@@ -182,3 +182,15 @@
 - **ui16（`apply_ui16_fixes.py`）面板切换稳定版**：替代旧 ui14 的容器缩放动画。播放画面位于独立 `SurfaceView` 并由播放器自身视口计算，自绘缩放或逐帧改宽度会互相干扰。本补丁在 `apply_ui15` 之后执行，把 `HDPanelAnimator.setCollapsed` 切到原生屏幕状态仓库 `screenstate/d`（`e()` 全宽沉浸播放、`g()` 半屏两列），视频内容严格等比无拉伸；收起前用普通卡片 View 快照在原位置短暂遮盖并在扩宽后淡出，消除原生先藏卡片后扩宽视频之间 1–2 帧的黑坑闪烁；点全屏按钮去掉 300ms 前置假收起动画直接走原生全屏。幂等标记 `hdUi14NativeRepoV5` / `hdUi14NativeRepoV4`。
 - **ui17（`apply_ui17_fixes.py`）底部 1/5 手势专用于进度条**：横屏（含全宽与全屏播放）下，手指按下起点位于屏幕下方 `1/5`（`y >= 0.8 * 屏高`）时，`HDIntroSwipeHelper` 直接返回 `false`，不扣留事件也不延迟回放，完整交给播放器进度条/seek 逻辑；上方 4/5 区域侧滑拉出/收起简介保持不变。幂等标记 `hdUi17BottomQuarterSeek`（阈值 `0.8f`）。
 - 真机验证：上述两项均已合并到同一蓝版构建（含 ui13 发图入口图标与 ui15 发图上传）并在荣耀 HEY2-W09 平板上实测通过；`reproduce_all.sh` 已接入按序执行与对应 markers。
+
+## ui26（2027-01-01 傍晚）：横屏侧滑卡片动画回退到初版（`apply_ui26_fixes.py`）
+
+- 背景：用户反馈 01-01 各版面板动画（宽度逐帧、硬件缩放、原生状态机 repo、跟手拖动）都不如初版顺滑。实测原生 `repo.e()/g()` 同步阻塞主线程 ~320–444ms，是「卡卡的」根因。
+- 撤销的动画相关提交（12-31 ~ 01-01）：`226fd05` / `1b0f0d1`（ui12 宽度动画 + 全屏按钮包装）、`fc0c7c3`（ui14 硬件变换 + 18dp slop 部分）、`b2bbc63`（ui16 原生 repo 面板切换部分）、`d18806f`（ui24 面板防重入 / debounce / 冷却部分）、`46a1eba`（ui25 跟手拖动）。保留这些提交中与动画无关的功能：ui13 评论发图图标、ui15 上传器、ui17 底部 1/5 手势放行、ui18-22 竖屏分栏 / 全屏视口 / 竖屏 9:16 拖高、ui24 陀螺仪方向守卫与 HDResponsiveUi 方向冷却。
+- 回退结果：
+  - `HDPanelAnimator.java` 恢复 ui11 初版 translationX-only 280ms Decelerate 抽屉动画（不改 LP 宽度、不调原生 repo、无 ghost 层）；仅保留只读 `isNativeFullscreen` 供 ui18-22 竖屏布局判断。
+  - `HDIntroSwipeHelper.java` 恢复初版 32dp slop 触发侧滑（保留 ui17 底部 1/5 放行与 ui24 旋转过渡保护；无跟手拖动）。
+  - `HDPlayerPortraitHelper.java` 恢复初版 `onScreenStateFullscreen` / `onPanelSwipe` / `revealPanelFromFullscreen`（仅在全屏时发送 BACK，600ms 兜底）；保留 ui20 全屏退出后的竖屏布局恢复循环、ui24 物理方向判断与 ui18-22 全部竖屏拖高代码。
+  - smali `GeminiPlayerFullscreenWidget.smali` 去掉 ui12 的 `onClick` wrapper，`hdClickImpl` 改回 `onClick`（ui6 `onPlayerFullscreenClick` 保留）。
+  - `apply_ui26_fixes.py` 幂等（标记 `hdUi26RevertAnim`），在 `reproduce_all.sh` 主循环与增量段最后执行；增量段检测到 ui26 标记后跳过 ui16–ui25 旧动画脚本重新覆盖；markers 16b / 21e / 21k / 21l 更新并新增 21m。
+- 真机验证（HEY2-W09，2560×1600 横屏，`out/iBiliPlayer-bilibili-blue-ui26-signed.apk` MD5 `552cb756753e0b2d5eabb84591092dd1`）：横屏展开态右滑收起（`coordinator_layout` 1763→2560、`content_container` 消失），中途抓帧可见卡片向右滑出；左滑再展开恢复 `[0,68][1763,1600]` + `[1763,68][2560,1600]`；32dp 以下小滑与点击不误触发；竖屏 `[0,68][1600,968]` 分栏、拖动视频底边后 `coordinator_layout` 增高到 y=1192 且简介区跟随；转回横屏恢复展开；崩溃日志 0 条。`SKIP_BUILD=1 reproduce_all.sh` 全部 markers 通过。

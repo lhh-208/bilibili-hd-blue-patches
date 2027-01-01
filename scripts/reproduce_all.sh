@@ -144,7 +144,7 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py; do
   "$PY" "scripts/$s"
 done
 
@@ -158,6 +158,7 @@ fi
 "$PY" scripts/apply_ui21_fixes.py
 "$PY" scripts/apply_ui22_fixes.py
 "$PY" scripts/apply_ui24_fixes.py
+"$PY" scripts/apply_ui25_fixes.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   echo "== [4/5] Workspace marker verification (30 checks) =="
   T="work/apktool-out"; FAIL=0
@@ -203,6 +204,7 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   if grep -qF "hdUi21SmoothHeightDrag" "scripts/java/tv/danmaku/bilibilihd/ui/HDVideoHeightDragHelper.java" 2>/dev/null; then echo "  ok   21i smooth slop-deferred height drag (ui21)"; else echo "  MISS 21i smooth height drag (ui21)" >&2; FAIL=1; fi
   if grep -qF "hdUi22ContentFollowDivider" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" 2>/dev/null; then echo "  ok   21j content follows divider & screen bottom (ui22)"; else echo "  MISS 21j content follow divider (ui22)" >&2; FAIL=1; fi
   if grep -qF "hdUi24OrientSync" "scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java" 2>/dev/null; then echo "  ok   21k orientation state sync & reentry guard (ui24)"; else echo "  MISS 21k orientation sync (ui24)" >&2; FAIL=1; fi
+  if grep -qF "hdUi25FollowDrag" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java" 2>/dev/null; then echo "  ok   21l follow-finger panel collapse (ui25)"; else echo "  MISS 21l follow drag (ui25)" >&2; FAIL=1; fi
   HEX="$(od -An -tx1 -j 36256 -N 8 "$T/lib/arm64-v8a/libbili.so" | tr -d ' \n')"
   if [ "$HEX" = "00008052c0035fd6" ]; then echo "  ok   22 libbili.so anti-exit bytes"; else echo "  MISS 22 libbili.so bytes (got ${HEX})" >&2; FAIL=1; fi
   for d in orig_ui2_backup orig_ui3_backup; do

@@ -211,3 +211,28 @@
 - **补充（已登录时打开登录页的守卫）**：`LoginActivityV2$c.intercept`（路由拦截器）与 `LoginActivityV2.onCreate` 都会在 `BiliAccounts.isLogin()` 为真时 Toast「已登录」后返回 `already logged` / `finish()`，导致已登录状态下无法进入登录页（“登录其他账号”取不到页面）。`apply_ui28_fixes.py` 在这两处 `move-result` 后各插入 `const/4 … 0x0` 强制走未登录分支（标记 `hdUi28AllowLogin`）；未登录用户本来 isLogin=false 就走进该分支，无影响。
 - **真机验证（平板 1600×2560 竖屏，已登录 UID 27285320）**：“我的”页出现“切换账号 ›”行；点开弹窗日志 `account switch dialog mids=[27285320] current=27285320`，显示“搞前端的装机猿（UID 27285320） · 当前”与“＋ 登录其他账号”；点“登录其他账号” → `login route resp=Response Code: OK` → 进入 `LoginActivityV2` → `LoginOriginalActivityV2` 登录弹窗（“登录 / 手机扫码登录或注册 / 短信登录 / 密码登录 / 查看帮助” 正常显示），返回键可回到我的页。真实双账号切换（登录第二个账号后点选切换）待用户实际操作验证。
 - **UI 改进与真机双账号切换验证**：账号行右侧增加显式按钮——非当前账号为蓝色“切换”胶囊（整行也可点），当前账号为灰色“当前”胶囊，标题下加提示“点右侧「切换」切换账号，或点下方登录新账号”。平板真机（1600×2560 竖屏，账号 687323456 与 27285320 均已登录）：弹窗列出两账号（昵称 + UID）与各自“当前/切换”按钮；点另一账号的“切换” → 日志 `account switch ok UID …` → Toast「已切换账号：UID …」→ 侧栏昵称/头像与右侧内容立即刷新为该账号；两个方向（687323456 ↔ 27285320）均切换成功，切回后停在 687323456。
+
+## ui29（2027-01-02 凌晨）：关注/客服页闪烁回归修复 + 设置页「切换登录」（`NavCapsuleBlurView.java`、`HDAccountSwitchHelper.java`、`apply_ui29_fixes.py`）
+
+### 1) 「我的关注」「我的客服」页面周期闪烁
+- **现象**（荣耀 HEY2-W09，2560×1600）：两个页面内容区约每 0.3s 在「完整内容 ↔ 空白」之间切换；空闲帧率仍约 62fps、App CPU 约 140%；Chromium 渲染进程持续报 `tile memory limits exceeded, some content may not draw`（3.5 秒 300+ 条）。
+- **根因**：ui4 的「单次加载 + 不透明底 + 去过渡」仍有效（实测 WebView 只 `loadUrl` 一次），问题来自 ui5 重写后的 `NavCapsuleBlurView`：每 300ms（ticker + OnGlobalLayout/OnScrollChanged）把 `@id/content` 整棵内容树以 `RECORD_SCALE=0.35` 重录进 RenderNode 做高斯模糊。这两个页面是同一 Activity 内的 `HdThemeObserverWebFragment`（Chromium WebView），把 WebView 以另一种缩放录进另一张显示列表，会迫使渲染器反复栅格化瓦片，超出瓦片内存预算后丢瓦片 → 页面周期空白。
+- **修复**：`NavCapsuleBlurView` 新增 `hasVisibleWebView(View)`（递归遍历内容树，沿父类链匹配 `android.webkit.WebView` 与 `com.tencent.smtt.sdk.WebView`，要求 `isShown()`）；命中时 `onDraw` 直接返回（不重录、不绘制），300ms ticker 也跳过 `invalidate()`，胶囊回落到自身半透明白底（与 API < 31 降级一致）。原生页面（首页、我的常用功能等）模糊不受影响。
+- **验证**：关闭重录的对照包两页立即稳定、tile 警告 0；最终包「我的关注」6 连帧稳定、「我的客服」6 连帧逐字节一致（462065 字节），tile 警告 0，「我的客服」空闲 3 秒 0 帧；首页/我的常用功能胶囊模糊正常。「我的关注」空闲仍约 30fps（H5 页面自身动画，未深究），画面稳定不闪。
+
+### 2) 设置页底部「退出登录」改为「切换登录」
+- **原因**：ui28 只在「我的」页侧栏插入了「切换账号 ›」行；设置页底部仍是原生 `pref_key_logout`（布局 `bili_app_layout_preference_logout.xml`，文案 `@string/pref_title_logout` = 退出登录，点击监听 lambda `cz2/p0` → `HdPreferenceFragment.ko` → `Qo`：青少年/课堂模式拦截 + 退出确认 + `BiliAccounts.logoutByUser()`），与多账号功能无关。
+- **改动**（`apply_ui29_fixes.py`，幂等）：
+  - `res/values/strings.xml` 新增 `hd_pref_title_switch_login`（切换登录）、`hd_pref_title_account_category`（账号）；布局文案与偏好分类标题改用新串；
+  - `cz2/p0.onPreferenceClick` 的 `invoke-static` 目标由 `HdPreferenceFragment.ko` 改为 `HDAccountSwitchHelper.settingsClick(Object,Object,Object)Z` → 打开同一个账号切换弹窗；
+  - `HDAccountSwitchHelper` 弹窗底部新增「退出当前账号」行：确认框「确定要退出当前账号吗？」→ `BiliAccounts.logoutByUser()`（此路径不含原生 `Qo` 的青少年/课堂模式拦截与 spm 埋点）；
+  - `HDResponsiveUi.applySettingsListInset(View)`（`hdUi29`）+ `HdPreferenceFragment.onCreateView` 注入：设置页 RecyclerView（`@id/recycler_view`）加 80dp 底部 padding + `clipToPadding=false`，最后一行不再被悬浮胶囊遮住；
+  - `reproduce_all.sh` 接入 `apply_ui29_fixes.py`，markers 新增 24 / 25（共 46 项）。
+- **验证**：设置页底部完整显示「切换登录」；点击弹出「切换账号」弹窗（当前账号 +「当前」胶囊、「＋ 登录其他账号」、「退出当前账号」）；点「退出当前账号」弹出确认框（测试时点了取消，未实际退出）。
+
+
+### ui27 回归修复（2027-01-02 凌晨）：竖屏点 UP 主头像弹出的内嵌主页变成“透明浮层”（内容与简介/评论叠在一起）
+- **现象**（荣耀 HEY2-W09，1600×2560 竖屏）：播放页点 UP 主头像后，内嵌主页（头像/粉丝/关注/查看个人空间/播放全部/投稿列表）出现，但白底没有盖住下面的简介/评论两栏——两层内容叠在一起，看起来像透明浮层。
+- **根因**：ui27 只在 `scripts/java/.../HDPlayerPortraitHelper.java` 里加了 `addSlotsBelowNestedPage`（把竖屏 `sSlots` 插到 `fl_tab_pager_container` 之前）。而 `apply_ui26_fixes.py` 会用自己内嵌的模板**整文件覆盖** `HDPlayerPortraitHelper.java`（模板不含 ui27 改动），且 `reproduce_all.sh` 把 `apply_ui26_fixes.py` 放在主循环（含 ui27）之后执行 → ui27 的 Java 改动每次都被打回；增量分支又不再重跑 ui27，后续构建的 `classes25.dex` 里干脆没有 `addSlotsBelowNestedPage`（dex 字符串计数 0），内嵌页容器又回到 `sSlots` 之下。
+- **修复**：`reproduce_all.sh` 在 `apply_ui26_fixes.py` 之后立即重跑 `apply_ui27_fixes.py`（幂等，已应用则 SKIP）；新增 marker 26（检查 `HDPlayerPortraitHelper.java` 含 `hdUi27NestedPageOnTop` 与 `addSlotsBelowNestedPage`），共 46 项。
+- **验证**（真机 1600×2560 竖屏，APK MD5 `31936d9ab2c10d3494b2982b90637495`，`classes25.dex` 含 `addSlotsBelowNestedPage`）：点 UP 头像 → 内嵌主页白底完整覆盖，头像/昵称/粉丝/关注/获赞/+关注/查看个人空间/播放全部/投稿列表/关闭按钮正常，无重叠；点右上角关闭恢复竖屏简介+评论两栏；连续开关两次一致，崩溃日志 0 条，tile memory 警告 0；`SKIP_BUILD=1 reproduce_all.sh` 46 项 marker 全过。

@@ -167,9 +167,12 @@ else
   "$PY" scripts/apply_ui25_fixes.py
 fi
 "$PY" scripts/apply_ui26_fixes.py
+# ui26 rewrites HDPlayerPortraitHelper.java from its own template, which drops the ui27
+# nested-page z-order patch; re-apply ui27 after ui26 (idempotent, SKIP once present).
+"$PY" scripts/apply_ui27_fixes.py
 "$PY" scripts/apply_ui29_fixes.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (45 checks) =="
+  echo "== [4/5] Workspace marker verification (46 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -222,6 +225,7 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   done
   need "24 settings switch-login click hook (ui29)" "smali_classes16/cz2/p0.smali" "HDAccountSwitchHelper;->settingsClick"
   need "25 settings switch-login label (ui29)" "res/layout/bili_app_layout_preference_logout.xml" "@string/hd_pref_title_switch_login"
+  if grep -qF "hdUi27NestedPageOnTop" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" 2>/dev/null && grep -qF "addSlotsBelowNestedPage" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java"; then echo "  ok   26 portrait nested page above intro/comment slots (ui27)"; else echo "  MISS 26 portrait nested page z-order (ui27 lost from HDPlayerPortraitHelper.java?)" >&2; FAIL=1; fi
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" != "1" ]; then die "Marker verification failed after applying patches. Re-run cleanly with REDECODE=1"; fi
   echo "[repro] All markers OK"
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" = "1" ]; then

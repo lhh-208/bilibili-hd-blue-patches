@@ -227,5 +227,12 @@
   - `cz2/p0.onPreferenceClick` 的 `invoke-static` 目标由 `HdPreferenceFragment.ko` 改为 `HDAccountSwitchHelper.settingsClick(Object,Object,Object)Z` → 打开同一个账号切换弹窗；
   - `HDAccountSwitchHelper` 弹窗底部新增「退出当前账号」行：确认框「确定要退出当前账号吗？」→ `BiliAccounts.logoutByUser()`（此路径不含原生 `Qo` 的青少年/课堂模式拦截与 spm 埋点）；
   - `HDResponsiveUi.applySettingsListInset(View)`（`hdUi29`）+ `HdPreferenceFragment.onCreateView` 注入：设置页 RecyclerView（`@id/recycler_view`）加 80dp 底部 padding + `clipToPadding=false`，最后一行不再被悬浮胶囊遮住；
-  - `reproduce_all.sh` 接入 `apply_ui29_fixes.py`，markers 新增 24 / 25（共 45 项）。
+  - `reproduce_all.sh` 接入 `apply_ui29_fixes.py`，markers 新增 24 / 25（共 46 项）。
 - **验证**：设置页底部完整显示「切换登录」；点击弹出「切换账号」弹窗（当前账号 +「当前」胶囊、「＋ 登录其他账号」、「退出当前账号」）；点「退出当前账号」弹出确认框（测试时点了取消，未实际退出）。
+
+
+### ui27 回归修复（2027-01-02 凌晨）：竖屏点 UP 主头像弹出的内嵌主页变成“透明浮层”（内容与简介/评论叠在一起）
+- **现象**（荣耀 HEY2-W09，1600×2560 竖屏）：播放页点 UP 主头像后，内嵌主页（头像/粉丝/关注/查看个人空间/播放全部/投稿列表）出现，但白底没有盖住下面的简介/评论两栏——两层内容叠在一起，看起来像透明浮层。
+- **根因**：ui27 只在 `scripts/java/.../HDPlayerPortraitHelper.java` 里加了 `addSlotsBelowNestedPage`（把竖屏 `sSlots` 插到 `fl_tab_pager_container` 之前）。而 `apply_ui26_fixes.py` 会用自己内嵌的模板**整文件覆盖** `HDPlayerPortraitHelper.java`（模板不含 ui27 改动），且 `reproduce_all.sh` 把 `apply_ui26_fixes.py` 放在主循环（含 ui27）之后执行 → ui27 的 Java 改动每次都被打回；增量分支又不再重跑 ui27，后续构建的 `classes25.dex` 里干脆没有 `addSlotsBelowNestedPage`（dex 字符串计数 0），内嵌页容器又回到 `sSlots` 之下。
+- **修复**：`reproduce_all.sh` 在 `apply_ui26_fixes.py` 之后立即重跑 `apply_ui27_fixes.py`（幂等，已应用则 SKIP）；新增 marker 26（检查 `HDPlayerPortraitHelper.java` 含 `hdUi27NestedPageOnTop` 与 `addSlotsBelowNestedPage`），共 46 项。
+- **验证**（真机 1600×2560 竖屏，APK MD5 `31936d9ab2c10d3494b2982b90637495`，`classes25.dex` 含 `addSlotsBelowNestedPage`）：点 UP 头像 → 内嵌主页白底完整覆盖，头像/昵称/粉丝/关注/获赞/+关注/查看个人空间/播放全部/投稿列表/关闭按钮正常，无重叠；点右上角关闭恢复竖屏简介+评论两栏；连续开关两次一致，崩溃日志 0 条，tile memory 警告 0；`SKIP_BUILD=1 reproduce_all.sh` 46 项 marker 全过。

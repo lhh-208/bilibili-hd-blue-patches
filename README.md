@@ -35,7 +35,7 @@
 
 ```
 ├── scripts/                        # 一键复现入口与全部补丁脚本（可直接在任意电脑上运行）
-│   ├── reproduce_all.sh            # ★ 一键：预检环境 → 解码 → 改色/补丁 → 45 项标记校验 → 打包签名
+│   ├── reproduce_all.sh            # ★ 一键：预检环境 → 解码 → 改色/补丁 → 46 项标记校验 → 打包签名
 │   ├── fetch_apktool.sh            # 从 apktool 官方 GitHub Release 下载 apktool_3.0.3.jar
 │   ├── build_apk.sh                # 回编译 + javac/d8 编译 Java helper 并注入 classes25.dex + zipalign + apksigner
 │   ├── verify_apk.sh               # 只读验收：签名、25 个 dex、包名/版本号
@@ -95,7 +95,7 @@ bash scripts/reproduce_all.sh /path/to/iBiliPlayer-bili.apk
 1. **环境预检**：JDK 17、SDK build-tools（`d8`/`zipalign`/`apksigner`）、`android.jar`、apktool 3.0.3、Pillow 解释器、本地签名 keystore（缺失时用 `keytool` 在你本机自动生成 `tools/mod.keystore`，不会从仓库下载任何私钥）。
 2. **解码**：`apktool d` 到 `work/apktool-out`（已解码过会复用；想完全重来可加 `REDECODE=1`）。
 3. **按固定顺序打补丁**：全局改色 → MagicaSakura 表 → `const/16` 修正 → 品牌 PNG → `libbili.so`（已打过自动跳过）→ `ui2` → 胶囊导航 → TabHost 白底/侧栏图标着色 → `ui3 … ui29`。
-4. **45 项关键标记校验**：全部 `ok` 才会进入打包。
+4. **46 项关键标记校验**：全部 `ok` 才会进入打包。
 5. **回编译与签名**：`build_apk.sh` 自动把 `scripts/java/` 编译成 dex 追加为 `classes25.dex`，`zipalign` 对齐后用你本机的 `tools/mod.keystore` 签名。
 
 产物在你本机的：

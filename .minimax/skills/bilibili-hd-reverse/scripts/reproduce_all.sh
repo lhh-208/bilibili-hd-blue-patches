@@ -144,7 +144,7 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py apply_ui28_fixes.py apply_ui29_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py apply_ui28_fixes.py apply_ui29_fixes.py apply_ui30_fixes.py apply_ui31_fixes.py apply_ui32_fixes.py; do
   "$PY" "scripts/$s"
 done
 
@@ -171,8 +171,11 @@ fi
 # nested-page z-order patch; re-apply ui27 after ui26 (idempotent, SKIP once present).
 "$PY" scripts/apply_ui27_fixes.py
 "$PY" scripts/apply_ui29_fixes.py
+"$PY" scripts/apply_ui30_fixes.py
+"$PY" scripts/apply_ui31_fixes.py
+"$PY" scripts/apply_ui32_fixes.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (46 checks) =="
+  echo "== [4/5] Workspace marker verification (56 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -226,6 +229,16 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "24 settings switch-login click hook (ui29)" "smali_classes16/cz2/p0.smali" "HDAccountSwitchHelper;->settingsClick"
   need "25 settings switch-login label (ui29)" "res/layout/bili_app_layout_preference_logout.xml" "@string/hd_pref_title_switch_login"
   if grep -qF "hdUi27NestedPageOnTop" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" 2>/dev/null && grep -qF "addSlotsBelowNestedPage" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java"; then echo "  ok   26 portrait nested page above intro/comment slots (ui27)"; else echo "  MISS 26 portrait nested page z-order (ui27 lost from HDPlayerPortraitHelper.java?)" >&2; FAIL=1; fi
+  need "27 night follow-system default true (ui30)" "smali_classes23/com/bilibili/app/preferences/settings2/a\$d.smali" "hdUi30DefaultFollowSystem"
+  need "28 night follow-system migration default (ui30)" "smali_classes23/com/bilibili/app/comm/list/common/migration/c\$c.smali" "hdUi30DefaultFollowSystem"
+  need "29 follow-system reads local prefs (ui30)" "smali_classes7/com/bilibili/lib/ui/util/MultipleThemeUtils.smali" "HDNightModeHelper;->isFollowSystem"
+  need "30 follow-system writes remembered (ui30)" "smali_classes23/com/bilibili/app/preferences/activity/DarkModeSettingActivity.smali" "HDNightModeHelper;->rememberFollowSystem"
+  need "31 night splash drawable (ui30)" "res/drawable-night/layerlist_splash.xml" "#17181a"
+  need "32 mine toggle hugs sidebar card (ui31)" "res/layout/bili_app_fragment_hd_mine.xml" "hdUi31ChipOnCardEdge"
+  need "33 portrait mine content pad 244dp (ui31)" "smali_classes16/tv/danmaku/bilibilihd/ui/HDUiOrientationHelper.smali" "hdUi31CompactMinePad"
+  need "34 mine expand pad dynamic (ui32)" "smali_classes16/tv/danmaku/bilibilihd/ui/main/mine/HdMineSidebarController.smali" "hdUi32DynamicMinePad"
+  need "35 hot cover shrink dimen (ui32)" "res/values/dimens.xml" "hdUi32HotCoverShrink"
+  if grep -qF "hdUi32MinePadPx" "scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java" && grep -qF "public static int minePadPx(Context context)" "scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java" && ! grep -qF "280f" "scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java"; then echo "  ok   36 responsive mine pad helper (ui32)"; else echo "  MISS 36 responsive mine pad helper (ui32)" >&2; FAIL=1; fi
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" != "1" ]; then die "Marker verification failed after applying patches. Re-run cleanly with REDECODE=1"; fi
   echo "[repro] All markers OK"
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" = "1" ]; then

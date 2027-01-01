@@ -404,6 +404,20 @@ public final class HDResponsiveUi {
 
     // ------------------------------------------------------------------ home (grid spans / search width) & mine (sidebar)
 
+    /**
+     * hdUi32MinePadPx: expanded-sidebar content left padding, matching
+     * HDUiOrientationHelper.mineContentPadDp (portrait 244dp = 12 + 220 + 12; landscape 324dp = 12 + 300 + 12).
+     * Computed from the view's current configuration every time, so rotating never reuses a stale pad.
+     */
+    public static int minePadPx(Context context) {
+        if (context == null) {
+            return 0;
+        }
+        float density = context.getResources().getDisplayMetrics().density;
+        boolean portrait = isContextPortrait(context);
+        return Math.round(density * (portrait ? 244f : 324f));
+    }
+
     private static void applyHomeAndMine(Activity activity, boolean portrait) {
         float density = activity.getResources().getDisplayMetrics().density;
         View search = activity.findViewById(ID_EXPAND_SEARCH);
@@ -436,9 +450,7 @@ public final class HDResponsiveUi {
                     toggle.setTranslationX(0f);
                 }
                 if (content != null) {
-                    int padPortrait = Math.round(density * 280f);
-                    int padLandscape = Math.round(density * 324f);
-                    int newTarget = portrait ? padPortrait : padLandscape;
+                    int newTarget = minePadPx(activity); // hdUi32MinePadPx: 244dp portrait / 324dp landscape
                     if (content.getPaddingLeft() != newTarget) {
                         content.setPadding(newTarget, content.getPaddingTop(),
                                 content.getPaddingRight(), content.getPaddingBottom());

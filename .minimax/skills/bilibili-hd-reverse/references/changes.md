@@ -249,3 +249,24 @@
   - 模拟器：离线全新安装 / 已有数据联网启动，深色设置都只显示「深色跟随系统」开；`cmd uimode night yes/no` app 立即深/浅切换；点开关关掉后出现「深色模式」开关，重启后 `cmd uimode night yes` 仍保持浅色（显式选择被记住）。
   - 平板：系统 auto（夜间）冷启动开屏图标背景为深色 `#17181a`；`cmd uimode night no` 冷启动为白底（日间）；APP 打开为深色；深色设置页显示「深色跟随系统」开。
   - `SKIP_BUILD=1 reproduce_all.sh` markers 全过（ui30 新增 27–31 共 5 项）。
+
+## ui31（2027-01-02 凌晨）：「我的」页收起按钮贴回侧栏卡片右缘，不再单独占一列（`apply_ui31_fixes.py`）
+- **现象**（竖屏夜间模式）：侧栏卡片右缘（12+220=232dp）到内容区左起（`mineContentPadDp`=280dp）之间露出 48dp 的 `bili_mine_page_bg`(#0A0B0C) 竖列，收起按钮（`layout_toRightOf`+4dp）悬在列中，与内容区 #17181A 背景不一致、割裂。
+- **修复**：
+  - `res/layout/bili_app_fragment_hd_mine.xml`：按钮 `layout_toRightOf+marginLeft=4dp` → `layout_alignRight="@id/hd_home_user_center"`（右缘贴卡片右边框、叠在卡片内），`elevation` 8→12dp（高于卡片 10dp，不被卡片盖住）；
+  - `HDUiOrientationHelper.mineContentPadDp` 竖屏 280dp → 244dp（12+220+12，与横屏 324dp=12+300+12 一致），深色竖列 48dp→12dp，与卡片左 12dp 边距对称；
+  - 收起动画沿用 `-(getLeft()-8px)`，按钮收起后仍停到屏幕左缘 8px 显示「展开」。
+- **验证**（荣耀 HEY2-W09 1600×2560@340dpi，APK MD5 `9ce0d3659c37c97e1730653c1c06a74b`）：竖屏卡片右缘 x=492，按钮 416..493 贴边，间隙 25px≈12dp，内容 x=518；收起→按钮停 x=8..85、内容满宽，展开复原；日间 / 横屏 / 左右滑手势均正常；`apply_ui31_fixes.py` 幂等（重复运行 SKIP）。
+
+## ui32（2027-01-02 凌晨）：「我的」页横竖屏侧栏/让位互相串扰 + 热门卡片封面缩小 25%（`apply_ui32_fixes.py` + `HDResponsiveUi.java`）
+
+### 1) 横竖屏侧栏互相影响
+- **现象**：横屏进入「我的」→ 收起 → 转竖屏 → 展开，内容让位仍是 324dp（竖屏多出 92dp 空列）；竖屏进入 → 收起 → 转横屏 → 展开，内容让位仍是 244dp（内容被 300dp 侧栏盖住约 68dp）；展开态从横屏转回竖屏时让位被改回 280dp（ui31 的 244dp 失效）。
+- **根因**：`HdMineSidebarController` 展开时复用构造时缓存的字段 `e:I`（按创建时方向算一次）；`HDResponsiveUi.applyHomeAndMine` 展开分支还写着旧的 `padPortrait = 280f`。
+- **修复**：`HDResponsiveUi` 新增 `minePadPx(Context)`（按当前方向实时返回 244/324dp），`applyHomeAndMine` 展开分支改用它；`HdMineSidebarController` 展开分支改为 `HDResponsiveUi.minePadPx(content.getContext())` 实时计算（标记 `hdUi32DynamicMinePad`）。
+- **验证**（真机 1600×2560@340dpi）：横屏冷启动→收起→转竖屏→展开：卡片 220dp、内容 x=519（244dp）；竖屏冷启动→收起→转横屏→展开：卡片 300dp、内容 x=689（324dp）；展开态横→竖旋转：内容 x=519（244dp）。
+
+### 2) 热门页卡片封面过大、文案截断
+- **根因**：`res/layout/hd_bili_pegasus_list_item_small_cover_base_v5.xml` 封面取 `hd_pegasus_large_cover_width_hot=193dp` / `_height_hot=122dp`（仅该布局使用），竖屏单卡 325dp 宽时右侧标题 / UP / 播放量仅剩 100dp。
+- **修复**：两个 dimen 各缩小 25% → 145dp / 92dp（标记 `hdUi32HotCoverShrink`）。
+- **验证**：竖屏封面 410×259px→308×196px，标题区 100→148dp（+48%），副文案 67→115dp，卡片高 151.5→122dp；横屏同布局生效（卡片 550dp，标题 374dp）。`reproduce_all.sh` 接入 ui31/ui32，共 56 项 markers 全过；APK MD5 `b453d0feb6d9833586b7ce5e4d609859`（134,777,125 字节）。

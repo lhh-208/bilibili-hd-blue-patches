@@ -144,7 +144,7 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py apply_ui28_fixes.py; do
   "$PY" "scripts/$s"
 done
 

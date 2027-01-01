@@ -48,6 +48,8 @@ public final class HDPlayerPortraitHelper {
     private static final int ID_UNDER = 0x7f093d2e;
     private static final int ID_INTRO_RECYCLER = 0x7f092d2a;
     private static final int ID_COMMENT_CONTAINER = 0x7f09088f;
+    /** In-player nested page container (UP author space etc.) inside content_container. */
+    private static final int ID_NESTED_PAGER = 0x7f09117c;
 
     private static final int UNSET = -1;
     private static final int PARENT = 0;
@@ -647,17 +649,43 @@ public final class HDPlayerPortraitHelper {
         ll.addView(bottom, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.5f));
 
         ViewGroup.LayoutParams fillLp = createFillConstraintLp();
-        if (fillLp != null) {
-            ((ViewGroup) content).addView(ll, fillLp);
-        } else {
-            ((ViewGroup) content).addView(ll, new ViewGroup.LayoutParams(
-                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (fillLp == null) {
+            fillLp = new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
         }
+        addSlotsBelowNestedPage(content, ll, fillLp);
         sSlots = ll;
         sTopSlot = top;
         sBottomSlot = bottom;
         // Pages are moved by syncPages(): at this moment the pager may not have populated yet,
         // because it only instantiates its fragment pages on its first measure/layout pass.
+    }
+
+    /**
+     * hdUi27NestedPageOnTop: the app opens in-player nested pages (UP author space, nested video
+     * detail, ...) inside fl_tab_pager_container, a direct child of content_container. In landscape
+     * that container sits above the pager and covers the panel, but in portrait the intro/comment
+     * pages live in sSlots which used to be appended AFTER it, so the slots drew on top of the
+     * nested page and both layers appeared overlapped. Insert sSlots right before the nested
+     * container so the nested page covers it exactly like in landscape.
+     */
+    private static void addSlotsBelowNestedPage(View content, View slots, ViewGroup.LayoutParams lp) {
+        if (!(content instanceof ViewGroup)) {
+            return;
+        }
+        ViewGroup group = (ViewGroup) content;
+        try {
+            View nested = content.findViewById(ID_NESTED_PAGER);
+            if (nested != null && nested != slots && nested.getParent() == group) {
+                int idx = group.indexOfChild(nested);
+                if (idx >= 0) {
+                    group.addView(slots, idx, lp);
+                    return;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        group.addView(slots, lp);
     }
 
     /**

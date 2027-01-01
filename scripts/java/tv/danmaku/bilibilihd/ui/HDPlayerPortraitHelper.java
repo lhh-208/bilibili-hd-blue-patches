@@ -573,7 +573,7 @@ public final class HDPlayerPortraitHelper {
                     sCustomVideoH = 0;
                     sVideoH = defaultPortraitVideoH(activity);
                 }
-                if (sLastInnerH != sVideoH) {
+                if (!sHeightDragging && sLastInnerH != sVideoH) {
                     sLastInnerH = sVideoH;
                     applyInnerVideoHeight(coord, sVideoH);
                 }
@@ -964,15 +964,60 @@ public final class HDPlayerPortraitHelper {
         return videoH > maxH ? maxH : videoH;
     }
 
+    private static Field sOrientFieldCache;
+    private static long sVertCheckMs;
+    private static boolean sVertCheckVal;
+
     public static boolean isVerticalVideoInActivity(Activity activity) {
+        long now = SystemClock.uptimeMillis();
+        if (now - sVertCheckMs < 200L) {
+            return sVertCheckVal;
+        }
+        sVertCheckMs = now;
+        sVertCheckVal = computeVerticalVideoInActivity(activity);
+        return sVertCheckVal;
+    }
+
+    private static boolean computeVerticalVideoInActivity(Activity activity) {
         try {
             if (activity == null) return false;
             View coord = activity.findViewById(ID_COORD);
-            Object orient = findOrientField(coord, 0);
+            Object orient = findOrientFieldFast(coord, 0);
             return orient != null && "VERTICAL".equals(orient.toString());
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    private static Object findOrientFieldFast(Object obj, int depth) {
+        if (obj == null) return null;
+        if (sOrientFieldCache != null) {
+            try {
+                Object v = findByOwner(obj, sOrientFieldCache.getDeclaringClass(), sOrientFieldCache);
+                if (v != null) return v;
+            } catch (Throwable ignored) {
+            }
+        }
+        return findOrientField(obj, 0);
+    }
+
+    private static Object findByOwner(Object obj, Class<?> owner, Field f) {
+        if (obj == null) return null;
+        if (owner.isInstance(obj)) {
+            try {
+                Object v = f.get(obj);
+                if (v != null) return v;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (obj instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) obj;
+            for (int i = 0; i < g.getChildCount(); i++) {
+                Object r = findByOwner(g.getChildAt(i), owner, f);
+                if (r != null) return r;
+            }
+        }
+        return null;
     }
 
     private static Object findOrientField(Object obj, int depth) {
@@ -986,7 +1031,10 @@ public final class HDPlayerPortraitHelper {
                     if ("tv.danmaku.biliplayerv2.DisplayOrientation".equals(f.getType().getName())) {
                         f.setAccessible(true);
                         Object v = f.get(obj);
-                        if (v != null) return v;
+                        if (v != null) {
+                            sOrientFieldCache = f;
+                            return v;
+                        }
                     }
                 } catch (Throwable ignored) {
                 }
@@ -1005,43 +1053,89 @@ public final class HDPlayerPortraitHelper {
 
     private static int sLastInnerH = -1;
 
+    private static boolean sHeightDragging;
+
+    public static void beginHeightDrag(Activity activity) {
+        sHeightDragging = true;
+        try {
+            View coord = activity != null ? activity.findViewById(ID_COORD) : null;
+            View content = activity != null ? activity.findViewById(ID_CONTENT) : null;
+            if (coord != null) applyInnerVideoHeight(coord, sVideoH);
+            if (content != null) {
+                Object olp = content.getLayoutParams();
+                if (isConstraintLp(olp)) {
+                    ViewGroup.LayoutParams vglp = (ViewGroup.LayoutParams) olp;
+                    int fixedH = content.getHeight();
+                    if (fixedH <= 0) fixedH = vglp.height;
+                    vglp.width = 0;
+                    vglp.height = fixedH;
+                    setIntField(olp, "leftToLeft", PARENT);
+                    setIntField(olp, "leftToRight", UNSET);
+                    setIntField(olp, "rightToRight", PARENT);
+                    setIntField(olp, "rightToLeft", UNSET);
+                    setIntField(olp, "topToTop", UNSET);
+                    setIntField(olp, "topToBottom", ID_COORD);
+                    setIntField(olp, "bottomToBottom", UNSET);
+                    setIntField(olp, "bottomToTop", UNSET);
+                    resolveLp(content, olp);
+                    content.setLayoutParams(vglp);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void endHeightDrag() {
+        sHeightDragging = false;
+        try {
+            Activity a = sActivity != null ? sActivity.get() : null;
+            if (a != null && !a.isFinishing() && isActivityPortraitLocal(a) && !isFullscreenMode(a)) {
+                View coord = a.findViewById(ID_COORD);
+                View content = a.findViewById(ID_CONTENT);
+                if (coord != null && content != null) {
+                    applyPortraitLp(coord, content);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static boolean isHeightDragging() {
+        return sHeightDragging;
+    }
+
     public static void setPortraitVideoHeight(Activity activity, int newH) {
         if (activity == null || newH <= 0) return;
         try {
             sCustomVideoH = newH;
             sVideoH = newH;
-            sLastInnerH = newH;
             View coord = activity.findViewById(ID_COORD);
-            View content = activity.findViewById(ID_CONTENT);
-            if (coord == null || content == null) return;
-            applyInnerVideoHeight(coord, newH);
-            applyPortraitLp(coord, content);
+            if (coord == null) return;
+            ViewGroup.LayoutParams lp = coord.getLayoutParams();
+            if (lp != null && lp.height != newH) {
+                lp.height = newH;
+                coord.setLayoutParams(lp);
+            }
         } catch (Throwable ignored) {
         }
     }
 
+    /** Inner video containers match coordinator size; only writes LP when out of sync. */
     private static void applyInnerVideoHeight(View coord, int newH) {
         int[] ids = new int[] { 0x7f093e42, 0x7f093e4b, 0x7f093e43 };
         for (int id : ids) {
             View v = coord.findViewById(id);
             if (v == null) continue;
             ViewGroup.LayoutParams lp = v.getLayoutParams();
-            if (lp != null) {
-                lp.height = newH;
-                if (id != 0x7f093e42) lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
+            if (lp != null && (lp.height != ViewGroup.LayoutParams.MATCH_PARENT || lp.width != ViewGroup.LayoutParams.MATCH_PARENT)) {
+                lp.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                lp.width = ViewGroup.LayoutParams.MATCH_PARENT;
                 v.setLayoutParams(lp);
             }
-            v.requestLayout();
         }
         View va = coord.findViewById(0x7f093e42);
-        if (va != null && va.getWidth() > 0) {
-            float ratio = va.getWidth() / (float) newH;
-            try {
-                Method m = va.getClass().getMethod("setAspectRatio", float.class);
-                m.invoke(va, Float.valueOf(ratio));
-            } catch (Throwable ignored) {
-            }
-            va.requestLayout();
+        if (va != null) {
+            resetAspectNaN(va);
         }
     }
     // --- hdUi20FullscreenLp ---
@@ -1145,43 +1239,61 @@ public final class HDPlayerPortraitHelper {
         }
     }
     private static void applyPortraitLp(View coord, View content) {
+        boolean cChanged = false;
         Object clp = coord.getLayoutParams();
         if (isConstraintLp(clp)) {
             ViewGroup.LayoutParams vglp = (ViewGroup.LayoutParams) clp;
-            vglp.width = 0;
-            vglp.height = sVideoH;
-            setIntField(clp, "leftToLeft", PARENT);
-            setIntField(clp, "leftToRight", UNSET);
-            setIntField(clp, "rightToRight", PARENT);
-            setIntField(clp, "rightToLeft", UNSET);
-            setIntField(clp, "topToTop", PARENT);
-            setIntField(clp, "topToBottom", UNSET);
-            setIntField(clp, "bottomToBottom", UNSET);
-            setIntField(clp, "bottomToTop", UNSET);
-            setFloatField(clp, "horizontalWeight", 0f);
-            setFloatField(clp, "verticalWeight", 0f);
-            setFloatField(clp, "horizontalBias", 0.5f);
-            resolveLp(coord, clp);
-            coord.setLayoutParams(vglp);
+            if (vglp.width != 0 || vglp.height != sVideoH
+                    || getIntField(clp, "leftToLeft") != PARENT || getIntField(clp, "rightToRight") != PARENT
+                    || getIntField(clp, "topToTop") != PARENT || getIntField(clp, "bottomToBottom") != UNSET
+                    || getIntField(clp, "rightToLeft") != UNSET || getIntField(clp, "topToBottom") != UNSET) {
+                vglp.width = 0;
+                vglp.height = sVideoH;
+                setIntField(clp, "leftToLeft", PARENT);
+                setIntField(clp, "leftToRight", UNSET);
+                setIntField(clp, "rightToRight", PARENT);
+                setIntField(clp, "rightToLeft", UNSET);
+                setIntField(clp, "topToTop", PARENT);
+                setIntField(clp, "topToBottom", UNSET);
+                setIntField(clp, "bottomToBottom", UNSET);
+                setIntField(clp, "bottomToTop", UNSET);
+                setFloatField(clp, "horizontalWeight", 0f);
+                setFloatField(clp, "verticalWeight", 0f);
+                setFloatField(clp, "horizontalBias", 0.5f);
+                resolveLp(coord, clp);
+                cChanged = true;
+            }
+            if (cChanged) {
+                coord.setLayoutParams(vglp);
+            }
         }
+        boolean tChanged = false;
         Object lp = content.getLayoutParams();
         if (isConstraintLp(lp)) {
             ViewGroup.LayoutParams vglp = (ViewGroup.LayoutParams) lp;
-            vglp.width = 0;
-            vglp.height = 0;
-            setIntField(lp, "leftToLeft", PARENT);
-            setIntField(lp, "leftToRight", UNSET);
-            setIntField(lp, "rightToRight", PARENT);
-            setIntField(lp, "rightToLeft", UNSET);
-            setIntField(lp, "topToTop", UNSET);
-            setIntField(lp, "topToBottom", ID_COORD);
-            setIntField(lp, "bottomToBottom", PARENT);
-            setIntField(lp, "bottomToTop", UNSET);
-            setFloatField(lp, "horizontalWeight", 0f);
-            setFloatField(lp, "verticalWeight", 0f);
-            setFloatField(lp, "horizontalBias", 0.5f);
-            resolveLp(content, lp);
-            content.setLayoutParams(vglp);
+            if (vglp.width != 0 || vglp.height != 0
+                    || getIntField(lp, "topToBottom") != ID_COORD || getIntField(lp, "bottomToBottom") != PARENT
+                    || getIntField(lp, "leftToLeft") != PARENT || getIntField(lp, "rightToRight") != PARENT
+                    || getIntField(lp, "topToTop") != UNSET || getIntField(lp, "rightToLeft") != UNSET) {
+                vglp.width = 0;
+                vglp.height = 0;
+                setIntField(lp, "leftToLeft", PARENT);
+                setIntField(lp, "leftToRight", UNSET);
+                setIntField(lp, "rightToRight", PARENT);
+                setIntField(lp, "rightToLeft", UNSET);
+                setIntField(lp, "topToTop", UNSET);
+                setIntField(lp, "topToBottom", ID_COORD);
+                setIntField(lp, "bottomToBottom", PARENT);
+                setIntField(lp, "bottomToTop", UNSET);
+                setFloatField(lp, "horizontalWeight", 0f);
+                setFloatField(lp, "verticalWeight", 0f);
+                setFloatField(lp, "horizontalBias", 0.5f);
+                resolveLp(content, lp);
+                tChanged = true;
+            }
+            if (tChanged) {
+                content.setLayoutParams(vglp);
+            }
         }
         if (content.getTranslationX() != 0f) {
             content.setTranslationX(0f);
@@ -1189,8 +1301,6 @@ public final class HDPlayerPortraitHelper {
         if (content.getVisibility() != View.VISIBLE) {
             content.setVisibility(View.VISIBLE);
         }
-        coord.requestLayout();
-        content.requestLayout();
     }
 
     private static boolean lpIsPortrait(View coord, View content) {
@@ -1245,6 +1355,20 @@ public final class HDPlayerPortraitHelper {
                 }
                 if (isFullscreenMode(a)) {
                     applyFullscreenLp(a, sCoordRef, sContentRef);
+                    return;
+                }
+                if (sHeightDragging || HDVideoHeightDragHelper.isDragging()) {
+                    // Keep content attached below coord while divider moves; never fight height.
+                    if (!lpIsPortrait(sCoordRef, sContentRef)) {
+                        ViewGroup.LayoutParams clp = sContentRef.getLayoutParams();
+                        if (clp != null) {
+                            Object olp = sContentRef.getLayoutParams();
+                            if (isConstraintLp(olp)) {
+                                setIntField(olp, "topToBottom", ID_COORD);
+                                setIntField(olp, "bottomToBottom", PARENT);
+                            }
+                        }
+                    }
                     return;
                 }
                 maintainNonFullscreenHeight(a, sCoordRef);
@@ -1488,10 +1612,30 @@ public final class HDPlayerPortraitHelper {
         return lp != null && CLS_LP.equals(lp.getClass().getName());
     }
 
+    // hdUi21SmoothHeight: cached LayoutParams fields (avoids Class.getField linear scan per call)
+    private static final java.util.Map<String, Field> sLpFields = new java.util.HashMap<String, Field>();
+    private static final java.util.Set<String> sLpFieldsMiss = new java.util.HashSet<String>();
+
+    private static synchronized Field cachedLpField(Class<?> cls, String name) {
+        String key = cls.getName() + "#" + name;
+        if (sLpFieldsMiss.contains(key)) return null;
+        Field f = sLpFields.get(key);
+        if (f != null) return f;
+        try {
+            f = cls.getField(name);
+            f.setAccessible(true);
+            sLpFields.put(key, f);
+            return f;
+        } catch (Throwable t) {
+            sLpFieldsMiss.add(key);
+            return null;
+        }
+    }
+
     private static int getIntField(Object target, String name) {
         try {
-            Field f = target.getClass().getField(name);
-            return f.getInt(target);
+            Field f = cachedLpField(target.getClass(), name);
+            return f != null ? f.getInt(target) : UNSET;
         } catch (Throwable t) {
             return UNSET;
         }
@@ -1499,8 +1643,8 @@ public final class HDPlayerPortraitHelper {
 
     private static float getFloatField(Object target, String name) {
         try {
-            Field f = target.getClass().getField(name);
-            return f.getFloat(target);
+            Field f = cachedLpField(target.getClass(), name);
+            return f != null ? f.getFloat(target) : 0f;
         } catch (Throwable t) {
             return 0f;
         }
@@ -1508,16 +1652,16 @@ public final class HDPlayerPortraitHelper {
 
     private static void setIntField(Object target, String name, int value) {
         try {
-            Field f = target.getClass().getField(name);
-            f.setInt(target, value);
+            Field f = cachedLpField(target.getClass(), name);
+            if (f != null) f.setInt(target, value);
         } catch (Throwable ignored) {
         }
     }
 
     private static void setFloatField(Object target, String name, float value) {
         try {
-            Field f = target.getClass().getField(name);
-            f.setFloat(target, value);
+            Field f = cachedLpField(target.getClass(), name);
+            if (f != null) f.setFloat(target, value);
         } catch (Throwable ignored) {
         }
     }

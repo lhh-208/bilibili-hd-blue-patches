@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Handler;
 import android.os.Looper;
@@ -79,7 +80,13 @@ public final class HDAccountSwitchHelper {
                 return;
             }
             final Activity activity = act;
-            TextView row = buildRow(activity, "切换账号  ›", 0xFF212121);
+            boolean hdNight = false;
+            try {
+                int hdUiMode = activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
+                hdNight = (hdUiMode == Configuration.UI_MODE_NIGHT_YES);
+            } catch (Throwable ignored) {
+            }
+            TextView row = buildRow(activity, "切换账号  ›", hdNight ? 0xFFEEF3FA : 0xFF212121);
             row.setTag(TAG_ROW);
             row.setOnClickListener(new View.OnClickListener() {
                 @Override

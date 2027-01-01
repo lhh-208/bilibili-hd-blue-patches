@@ -286,3 +286,20 @@
 - 现象：夜间模式冷启动时，`MainActivityV2` 里显示的 `SplashModDownloadFragment` 仍是白底——它用布局 `bili_layout_fragment_splash_mod_download.xml`（根 `LinearLayout android:background="@color/white"` + 居中 `ic_splash_default` 插画 + 底部 `ic_logo_default`），没有 night 变体；之前的 `drawable-night/layerlist_splash.xml` 只覆盖了窗口/图标开屏。
 - 修复：`apply_ui30_fixes.py` 新增 `splash_pages()`，把 5 个开屏页根布局的 `@color/white` 背景改为 `@color/Wh0`（日间 #ffffffff / 夜间 #17181a，取 `values-night/colors.xml`）：`bili_layout_fragment_splash_mod_download.xml`、`bili_app_fragment_splash.xml`、`bili_app_layout_brand_splash_fragment.xml`、`bili_app_fragment_user_splash.xml`、`splash_fragment_event_splash.xml`（每处插入 `<!-- hdUi30NightSplashBg ... -->` 标记，幂等）。
 - 验证：真机夜间冷启动 2233 开屏页背景变为深色 #17181a、logo 正常，用户确认已修好；`reproduce_all.sh` 新增 marker 31b（共 60 项校验）。
+
+
+## 全新复现修复（2027-01-02，issue #1）：从原版 APK 全新跑 reproduce_all.sh 在 ui16/ui22/ui24 失败
+- 现象：pull 最新仓库后在全新解码树执行 `reproduce_all.sh` → `FAIL [ui16] fullscreen defer block not found`；修掉后依次又碰到 `ui22` 把 `HDPlayerPortraitHelper.java` 从 68.9KB 切到 35.6KB、`ui24` 报 `ValueError: substring not found`。
+- 根因：
+  1. 仓库里的 `apply_ui16_fixes.py` 是旧的面板动画实验版（`hdUi14NativeRepoV5`，在 `HDPlayerPortraitHelper.interceptFullscreenClick` 里找 `sFullscreenDeferPending` / `hdUi14NativeRepoV4` 文本），而 ui26 回退已把该辅助类恢复成不含这段文本的版本；工作区已换成新版 `apply_ui16_fixes.py`（`hdUi16StageOverlay`，只重写 `HDPanelAnimator.java`）但没同步进仓库。
+  2. 后来工作区里 `apply_ui14/15_fixes.py` 被面板动画实验版覆盖（其中 ui15 原本是评论发图上传器的 smali 补丁，被覆盖后上传器补丁在全新树上无法应用）；仓库里 `ui14` 也还是旧的 `hdUi14SmoothPanel` 版本。
+  3. 提交的 `scripts/java/*.java` 本身已是 ui26 回退后的最终态；全新流水线又按历史顺序重跑这些中间态脚本：`ui22` 的 `sh.index('if (sHeightDragging || ...')` 命中了更早一处同名 guard，切片丢掉中间 ~33KB；`ui24` 也因 helper `restorePanelLayoutAfterFullscreen()` 已不在而崩。
+- 修复：
+  - `apply_ui14/15/16_fixes.py` 恢复为仓库历史正确版本；
+  - 给 `ui14/ui16/ui17/ui20/ui22/ui24/ui25` 加 `hdUi30Gate` 门禁：检测到 `HDPanelAnimator.java` 含 ui26 回退标记 `hdUi26RevertAnim`（Java 源码已是最终态）时直接 `SKIP`，不再覆写/切片已提交的 Java；`ui15`（上传器 smali）与 `ui21`（拖高 helper/DragHelper）保留正常执行；
+  - `ui24` 的 `setCollapsed` 定位改前缀匹配，兼容 `final` 参数签名；
+  - skill 镜像同步。
+- 验证（基准 APK MD5 `62d4004381583d5c188b5bd354956132`、128166430 字节，全新空目录 WORKSPACE 从零解码）：
+  - `All markers OK`（60 项全过）；
+  - 打包/对齐/签名成功：`Verified using v1/v2/v3: true`，注入 `classes25.dex`，产物 134,777,125 字节（MD5 每次构建不同）；
+  - 仓库脚本不再依赖 APK 变体或旧解码树。

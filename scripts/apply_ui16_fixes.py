@@ -3,6 +3,19 @@
 """ui16: Stable panel switch via native ScreenState repository (replaces old ui14 scale animation)."""
 import os, shutil, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# hdUi30Gate: committed scripts/java/*.java are already the post-ui26-revert state. These historical
+# panel-animation experiments assume pre-revert Java sources and would overwrite / re-slice them
+# (e.g. ui22 drops ~33KB of HDPlayerPortraitHelper, ui16 looks for a removed defer block), breaking
+# fresh rebuilds. Skip when ui26 revert is present; final Java sources are shipped as-is.
+_ANIM_JAVA_GATE = os.path.join(ROOT, 'scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java')
+try:
+    if 'hdUi26RevertAnim' in open(_ANIM_JAVA_GATE, encoding='utf-8').read():
+        print('SKIP [ui16] obsolete panel-animation experiment (ui26 revert already present in Java sources)')
+        sys.exit(0)
+except OSError:
+    pass
+
 MARK_ANIM = 'hdUi14NativeRepoV5'
 MARK_FS = 'hdUi14NativeRepoV4'
 ANIM_REL = 'scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java'

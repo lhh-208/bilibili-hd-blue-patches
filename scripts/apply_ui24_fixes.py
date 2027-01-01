@@ -27,6 +27,18 @@ Idempotent via marker hdUi24OrientSync in all touched Java files.
 import os, sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+# hdUi30Gate: committed scripts/java/*.java are already the post-ui26-revert state. These historical
+# panel-animation experiments assume pre-revert Java sources and would overwrite / re-slice them
+# (e.g. ui22 drops ~33KB of HDPlayerPortraitHelper), breaking fresh rebuilds. Skip when ui26 is in.
+_ANIM_JAVA_GATE = os.path.join(ROOT, 'scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java')
+try:
+    if 'hdUi26RevertAnim' in open(_ANIM_JAVA_GATE, encoding='utf-8').read():
+        print('SKIP [ui24] obsolete panel-animation experiment (ui26 revert already present in Java sources)')
+        sys.exit(0)
+except OSError:
+    pass
+
 P_ANIM = os.path.join(ROOT, 'scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java')
 P_HELP = os.path.join(ROOT, 'scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java')
 P_RESP = os.path.join(ROOT, 'scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java')
@@ -104,7 +116,9 @@ resp = resp.replace(apply_now_sig, apply_now_sig + '\n        noteOrientationCon
 open(P_RESP, 'w', encoding='utf-8').write(resp)
 
 # ---------------------------------------------------------------- 2. HDPanelAnimator: re-entrancy guard + finally + debounce
-old_set = anim[anim.index('    public static void setCollapsed(Activity activity, boolean collapse) {'):anim.index('    public static void expandInstant(Activity activity) {')]
+# Locate setCollapsed by prefix: the ui16 stage-overlay template declares its parameters final
+# ("setCollapsed(final Activity activity, final boolean collapse)"), older templates do not.
+old_set = anim[anim.index('    public static void setCollapsed('):anim.index('    public static void expandInstant(Activity activity) {')]
 new_set = '''    private static boolean sInNativeSwitch; // ''' + MARK + '''
     private static long sLastSwitchMs;
     private static boolean sLastSwitchTarget;

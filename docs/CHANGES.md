@@ -236,3 +236,16 @@
 - **根因**：ui27 只在 `scripts/java/.../HDPlayerPortraitHelper.java` 里加了 `addSlotsBelowNestedPage`（把竖屏 `sSlots` 插到 `fl_tab_pager_container` 之前）。而 `apply_ui26_fixes.py` 会用自己内嵌的模板**整文件覆盖** `HDPlayerPortraitHelper.java`（模板不含 ui27 改动），且 `reproduce_all.sh` 把 `apply_ui26_fixes.py` 放在主循环（含 ui27）之后执行 → ui27 的 Java 改动每次都被打回；增量分支又不再重跑 ui27，后续构建的 `classes25.dex` 里干脆没有 `addSlotsBelowNestedPage`（dex 字符串计数 0），内嵌页容器又回到 `sSlots` 之下。
 - **修复**：`reproduce_all.sh` 在 `apply_ui26_fixes.py` 之后立即重跑 `apply_ui27_fixes.py`（幂等，已应用则 SKIP）；新增 marker 26（检查 `HDPlayerPortraitHelper.java` 含 `hdUi27NestedPageOnTop` 与 `addSlotsBelowNestedPage`），共 46 项。
 - **验证**（真机 1600×2560 竖屏，APK MD5 `31936d9ab2c10d3494b2982b90637495`，`classes25.dex` 含 `addSlotsBelowNestedPage`）：点 UP 头像 → 内嵌主页白底完整覆盖，头像/昵称/粉丝/关注/获赞/+关注/查看个人空间/播放全部/投稿列表/关闭按钮正常，无重叠；点右上角关闭恢复竖屏简介+评论两栏；连续开关两次一致，崩溃日志 0 条，tile memory 警告 0；`SKIP_BUILD=1 reproduce_all.sh` 46 项 marker 全过。
+
+
+## ui30（2027-01-02 凌晨）：深色模式默认跟随系统 + 开屏夜间背景（`apply_ui30_fixes.py` + `HDNightModeHelper`）
+- **需求**：app 深色模式默认跟随系统；开屏图标后的背景夜间仍纯白很亮。
+- **默认跟随系统的坑**：
+  - 原逻辑：`MultipleThemeUtils.isNightFollowSystem(ctx)` → `y71.a.b(ctx).g(false)` → `settings2.a$d.g(Z)Z`（未设置时回退到入参 false；`settings2/a.e()` 重置默认配置也写 false；`migration/c$c.d()` 首次迁移旧键缺失时默认 false 写入）。
+  - 更关键：模拟器实测，即使把代码默认改成 true（`a$d.g`、迁移默认值），全新安装联网后服务端下发的 distribution 配置会把 `isNightFollowSystem` 写回 false，深色设置页又变回「深色跟随系统 关 + 深色模式 关」（离线全新安装默认开；联网重启后变关，可对照复现）。
+  - 修复：新增 Java helper `tv.danmaku.bilibilihd.ui.HDNightModeHelper`（本地 SharedPreferences `hd_night_mode_prefs/follow_system`，未选择过默认 true）；`MultipleThemeUtils.isNightFollowSystem` 末尾改为调用 `HDNightModeHelper.isFollowSystem(ctx)`（忽略服务端/默认配置值；SDK≤26 仍返回 false 的分支保留）；6 处 `MultipleThemeUtils.setNightFollowSystem(ctx, bool)` 调用点后注入 `HDNightModeHelper.rememberFollowSystem(ctx, bool)`（深色设置页两个开关、我的页小月亮、HdCommonBaseFragment / ThemeStoreActivity 主题选择、MainActivityV2 启动检查），显式选择照常持久生效；`a$d.g` 与迁移默认值仍改为 true 兜底。
+- **开屏夜间背景**：`res/drawable/layerlist_splash.xml`（`HDSplash` / `AppTheme.Splash` / `AppTheme.HotSplash` 的 `windowBackground`）是白底 + 底部居中 `ic_logo_default`，没有 night 变体 → 夜间开屏仍是纯白。新增 `res/drawable-night/layerlist_splash.xml`：同 layer-list，底色 `#17181a`（夜间 Wh0）。
+- **验证**（Pixel2 模拟器 + 荣耀 HEY2-W09 平板，APK MD5 `9ce0d3659c37c97e1730653c1c06a74b`）：
+  - 模拟器：离线全新安装 / 已有数据联网启动，深色设置都只显示「深色跟随系统」开；`cmd uimode night yes/no` app 立即深/浅切换；点开关关掉后出现「深色模式」开关，重启后 `cmd uimode night yes` 仍保持浅色（显式选择被记住）。
+  - 平板：系统 auto（夜间）冷启动开屏图标背景为深色 `#17181a`；`cmd uimode night no` 冷启动为白底（日间）；APP 打开为深色；深色设置页显示「深色跟随系统」开。
+  - `SKIP_BUILD=1 reproduce_all.sh` markers 全过（ui30 新增 27–31 共 5 项）。

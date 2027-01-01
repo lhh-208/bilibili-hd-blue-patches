@@ -11,7 +11,7 @@
 
 ## 1. 改动内容概览
 
-针对哔哩哔哩 HD **2.0.1（versionCode 2001100，包名 `tv.danmaku.bilibilihd`）** 的原版 APK，本补丁集在本地自动完成 2 项基础改动（全局粉 → 蓝改色、`libbili.so` 防退出），并叠加 `ui2`–`ui29` 共 27 个补丁脚本（序号不含 ui23）。可归纳为以下 **11 项体验改动**：
+针对哔哩哔哩 HD **2.0.1（versionCode 2001100，包名 `tv.danmaku.bilibilihd`）** 的原版 APK，本补丁集在本地自动完成 2 项基础改动（全局粉 → 蓝改色、`libbili.so` 防退出），并叠加 `ui2`–`ui30` 共 28 个补丁脚本（序号不含 ui23）。可归纳为以下 **11 项体验改动**：
 
 1. **解锁竖屏（不再强制横屏）**：`apply_ui3_fixes.py` 将 `MainActivityV2` / `AuthorSpaceActivity` 在 Manifest 中由强制横屏改为 `fullUser`，去掉 `BaseAppCompatActivity` 与 spy mixin 的 `USER_LANDSCAPE` 请求；新增 `HDUiOrientationHelper`（方向判定、网格列数、侧栏宽度）与 `values-port/dimens.xml` 竖屏尺寸；`apply_ui4_fixes.py` 给 455 个 Activity 补 `configChanges`，旋转时由 `HDResponsiveUi.onConfigChanged` 原地重排、不重建页面。竖屏下首页/直播 3 列、追番/影视 2 列、我的页侧栏收窄，短剧等场景可直接竖屏使用。
 2. **竖屏下播放竖屏视频，播放尺寸自定义调节**：`HDPlayerPortraitHelper` 在竖屏把播放器压成顶部区域、下方同屏展示简介与评论；竖屏（9:16）视频非全屏时，`HDVideoHeightDragHelper`（`apply_ui21_fixes.py`，`HDUnitedBizDetailsActivity.dispatchTouchEvent` 钩子）支持在视频底边 ±24dp 单指上下拖动调节播放区高度（最小 280dp、最大屏高 78%，按 vsync 合并写入、点击不误触）；`apply_ui20_fixes.py` 保证进入全屏时播放区四边贴满窗口、退出全屏恢复竖屏或自定义高度。
@@ -22,7 +22,7 @@
 7. **直播播放手势优化，统一手势逻辑**：`HDLiveRecommendSwipeHelper`（`LiveRoomActivityV3.dispatchTouchEvent` 钩子）统一横竖屏手势——横屏右半屏左滑唤出「更多直播」面板、面板内右滑收起；竖屏默认隐藏、右半屏左滑覆盖式唤出；纵向滑动与点击回放给播放器。抽屉为 280ms Decelerate 动画，收起后播放器真正全屏铺满（`apply_ui8_fixes.py` 经 Chronos 下发播放区尺寸）。
 8. **「我的」页左侧栏支持展开 / 收起**：`apply_ui2_fixes.py` 把侧栏重写为左缘浮动卡片 + 收起/展开按钮，`HdMineSidebarController` 做 220ms translationX 动画；`HDMineSidebarSwipeHelper`（`apply_ui5_fixes.py`）支持左缘右滑展开、侧栏左滑收起（带系统返回手势避让）；`apply_ui10_fixes.py` 切出再进入「我的」页默认恢复展开；`HDResponsiveUi` 在旋转后按方向重算收起态位移与内容留白。
 9. **全局页面边距统一**：`apply_ui2_fixes.py` 统一首页/热门/直播/追番/影视等 Tab 页面 16dp/24dp 视觉边距与底部导航高度（52→80dp）；`apply_ui3_fixes.py` 让卡片宽度按方向列数（横屏 4/6 列、竖屏 2/3 列）计算；`apply_ui8_fixes.py` 修直播卡片行内对齐；`apply_ui9_fixes.py` 用 `HDResponsiveUi.bindDynamic` 让动态页边距随真实宽高重算，消除跨页面观感撕裂。
-10. **修复解锁竖屏带来的一系列样式 / 交互问题**：`apply_ui4`–`apply_ui27` 逐轮处理，如旋转不重建、竖屏点全屏真正转横屏并可退出回两列（`ui6`/`ui7`）、竖屏转横屏简介面板不再卡半屏（`ui6`）、3 列网格 span 越界闪退（`ui7`）、竖屏直播抽屉与全屏铺满（`ui5`/`ui8`）、动态页被压成 310px 窄列（`ui9`）、关注/客服页闪烁与 WebView UA 补 `Mobile`（`ui4`；`ui29` 修复胶囊模糊重录造成的闪烁回归）、隐私协议弹窗竖屏过窄（`ui11`）、陀螺仪方向与过渡状态同步（`ui24`）、竖屏内嵌 UP 主主页与简介/评论重叠（`ui27`）。
+10. **修复解锁竖屏带来的一系列样式 / 交互问题**：`apply_ui4`–`apply_ui27` 逐轮处理，如旋转不重建、竖屏点全屏真正转横屏并可退出回两列（`ui6`/`ui7`）、竖屏转横屏简介面板不再卡半屏（`ui6`）、3 列网格 span 越界闪退（`ui7`）、竖屏直播抽屉与全屏铺满（`ui5`/`ui8`）、动态页被压成 310px 窄列（`ui9`）、关注/客服页闪烁与 WebView UA 补 `Mobile`（`ui4`，`ui29` 修复胶囊模糊重录造成的闪烁回归）、深色模式默认跟随系统与开屏夜间深色背景（`ui30`）、隐私协议弹窗竖屏过窄（`ui11`）、陀螺仪方向与过渡状态同步（`ui24`）、竖屏内嵌 UP 主主页与简介/评论重叠（`ui27`）。
 11. **支持多账号切换**：`apply_ui28_fixes.py` + `HDAccountSwitchHelper` 在「我的」页菜单插入「切换账号 ›」行；弹窗列出已登录账号（昵称 + UID，当前账号标「当前」、其它账号为蓝色「切换」按钮），点击调用包内 `com.bilibili.lib.accounts.c.switchAccount(...)` 走 `/x/passport-login/account/switch` 切换，成功后侧栏与内容自动刷新；底部「＋ 登录其他账号」走原生登录路由，并解除 `LoginActivityV2` 已登录时的自动拦截，登录新账号后旧账号仍保留、可随时切回；`apply_ui29_fixes.py` 把设置页底部原「退出登录」改为「切换登录」入口（打开同一账号切换弹窗，弹窗底部新增「退出当前账号」保留退出能力），并给设置列表加底部留白避免被悬浮胶囊遮挡。
 
 **基础改动**：
@@ -35,13 +35,13 @@
 
 ```
 ├── scripts/                        # 一键复现入口与全部补丁脚本（可直接在任意电脑上运行）
-│   ├── reproduce_all.sh            # ★ 一键：预检环境 → 解码 → 改色/补丁 → 46 项标记校验 → 打包签名
+│   ├── reproduce_all.sh            # ★ 一键：预检环境 → 解码 → 改色/补丁 → 51 项标记校验 → 打包签名
 │   ├── fetch_apktool.sh            # 从 apktool 官方 GitHub Release 下载 apktool_3.0.3.jar
 │   ├── build_apk.sh                # 回编译 + javac/d8 编译 Java helper 并注入 classes25.dex + zipalign + apksigner
 │   ├── verify_apk.sh               # 只读验收：签名、25 个 dex、包名/版本号
 │   ├── java/                       # 本项目原创的 Java 辅助类源码（含 HDCommentImageUploader 等）
 │   └── apply_*.py / recolor*.py / patch_*.py / fix_const16.py
-├── docs/CHANGES.md                 # v1–v9 及 ui10–ui29 逐轮改动详解、已知边界
+├── docs/CHANGES.md                 # v1–v9 及 ui10–ui30 逐轮改动详解、已知边界
 └── .minimax/skills/bilibili-hd-reverse/   # 可直接拷进任意工作区的 MiniMax Code Skill
     ├── SKILL.md
     ├── references/                 # pipeline.md（分步命令/排障）+ changes.md（改动说明）
@@ -94,8 +94,8 @@ bash scripts/reproduce_all.sh /path/to/iBiliPlayer-bili.apk
 
 1. **环境预检**：JDK 17、SDK build-tools（`d8`/`zipalign`/`apksigner`）、`android.jar`、apktool 3.0.3、Pillow 解释器、本地签名 keystore（缺失时用 `keytool` 在你本机自动生成 `tools/mod.keystore`，不会从仓库下载任何私钥）。
 2. **解码**：`apktool d` 到 `work/apktool-out`（已解码过会复用；想完全重来可加 `REDECODE=1`）。
-3. **按固定顺序打补丁**：全局改色 → MagicaSakura 表 → `const/16` 修正 → 品牌 PNG → `libbili.so`（已打过自动跳过）→ `ui2` → 胶囊导航 → TabHost 白底/侧栏图标着色 → `ui3 … ui29`。
-4. **46 项关键标记校验**：全部 `ok` 才会进入打包。
+3. **按固定顺序打补丁**：全局改色 → MagicaSakura 表 → `const/16` 修正 → 品牌 PNG → `libbili.so`（已打过自动跳过）→ `ui2` → 胶囊导航 → TabHost 白底/侧栏图标着色 → `ui3 … ui30`。
+4. **51 项关键标记校验**：全部 `ok` 才会进入打包。
 5. **回编译与签名**：`build_apk.sh` 自动把 `scripts/java/` 编译成 dex 追加为 `classes25.dex`，`zipalign` 对齐后用你本机的 `tools/mod.keystore` 签名。
 
 产物在你本机的：
@@ -174,4 +174,4 @@ adb logcat -d -b crash | tail -n 5
 
 本仓库原创的脚本与文档以 [MIT License](LICENSE) 发布（详见文件末尾的非许可范围说明）。哔哩哔哩的名称与图标商标归原权利人所有，此处仅作兼容性说明（nominative use）。
 
-全部补丁（基础改色、防退出、胶囊导航与 `ui2`–`ui29`）均已接入 `reproduce_all.sh` 按序自动执行；逐轮根因与验证记录见 [`docs/CHANGES.md`](docs/CHANGES.md)。
+全部补丁（基础改色、防退出、胶囊导航与 `ui2`–`ui30`）均已接入 `reproduce_all.sh` 按序自动执行；逐轮根因与验证记录见 [`docs/CHANGES.md`](docs/CHANGES.md)。

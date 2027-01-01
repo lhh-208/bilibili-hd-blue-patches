@@ -123,8 +123,15 @@ public final class HDAccountSwitchHelper {
         title.setText("切换账号");
         title.setTextSize(17f);
         title.setTextColor(0xFF212121);
-        title.setPadding(dp(act, 16), dp(act, 12), dp(act, 16), dp(act, 8));
+        title.setPadding(dp(act, 16), dp(act, 12), dp(act, 16), dp(act, 6));
         box.addView(title);
+
+        TextView hint = new TextView(act);
+        hint.setText("点右侧「切换」切换账号，或点下方登录新账号");
+        hint.setTextSize(12f);
+        hint.setTextColor(0xFF999999);
+        hint.setPadding(dp(act, 16), 0, dp(act, 16), dp(act, 8));
+        box.addView(hint);
 
         final Map<Long, TextView> rows = new LinkedHashMap<Long, TextView>();
         if (mids.isEmpty()) {
@@ -138,28 +145,63 @@ public final class HDAccountSwitchHelper {
         final AlertDialog dialog = new AlertDialog.Builder(act).setView(box).create();
         for (int i = 0; i < mids.size(); i++) {
             final long mid = mids.get(i).longValue();
-            final TextView row = buildRow(act, accountLabel(mid, current, null), 0xFF212121);
-            rows.put(Long.valueOf(mid), row);
-            row.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View v) {
-                    if (mid == current) {
-                        toast(act, "当前已是该账号");
+            final boolean isCurrent = (mid == current);
+            final TextView label = new TextView(act);
+            label.setText(accountLabel(mid, null));
+            label.setTextSize(15f);
+            label.setTextColor(0xFF212121);
+            label.setSingleLine(true);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            rows.put(Long.valueOf(mid), label);
+
+            LinearLayout rowBox = new LinearLayout(act);
+            rowBox.setOrientation(LinearLayout.HORIZONTAL);
+            rowBox.setGravity(Gravity.CENTER_VERTICAL);
+            rowBox.setPadding(dp(act, 16), dp(act, 8), dp(act, 12), dp(act, 8));
+            rowBox.addView(label, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+            TextView action = new TextView(act);
+            action.setTextSize(14f);
+            action.setGravity(Gravity.CENTER);
+            action.setPadding(dp(act, 14), dp(act, 6), dp(act, 14), dp(act, 6));
+            if (isCurrent) {
+                action.setText("当前");
+                action.setTextColor(0xFF999999);
+                GradientDrawable g = new GradientDrawable();
+                g.setColor(0xFFF2F2F2);
+                g.setCornerRadius(dp(act, 14));
+                action.setBackground(g);
+            } else {
+                action.setText("切换");
+                action.setTextColor(0xFF00A1D6);
+                GradientDrawable g = new GradientDrawable();
+                g.setColor(0xFFE6F7FD);
+                g.setCornerRadius(dp(act, 14));
+                action.setBackground(g);
+                action.setClickable(true);
+                action.setFocusable(true);
+                final String labelText = accountLabel(mid, null);
+                View.OnClickListener doSwitch = new View.OnClickListener() {
+                    @Override
+                    public void onClick(View v) {
                         try {
                             dialog.dismiss();
                         } catch (Throwable ignored) {
                         }
-                        return;
+                        switchAccount(act, mid, labelText);
                     }
-                    try {
-                        dialog.dismiss();
-                    } catch (Throwable ignored) {
-                    }
-                    String label = accountLabel(mid, -1L, null);
-                    switchAccount(act, mid, label);
+                };
+                action.setOnClickListener(doSwitch);
+                rowBox.setOnClickListener(doSwitch);
+                rowBox.setClickable(true);
+                int sbg = selectableBackground(act);
+                if (sbg != 0) {
+                    rowBox.setBackgroundResource(sbg);
                 }
-            });
-            box.addView(row);
+            }
+            rowBox.addView(action, new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            box.addView(rowBox);
         }
 
         final TextView add = buildRow(act, "＋ 登录其他账号", 0xFF00A1D6);
@@ -193,7 +235,7 @@ public final class HDAccountSwitchHelper {
                             for (Map.Entry<Long, TextView> e : rows.entrySet()) {
                                 String name = names.get(e.getKey());
                                 if (name != null && name.length() > 0) {
-                                    e.getValue().setText(accountLabel(e.getKey().longValue(), current, name));
+                                    e.getValue().setText(accountLabel(e.getKey().longValue(), name));
                                 }
                             }
                         }
@@ -216,28 +258,30 @@ public final class HDAccountSwitchHelper {
         int h = dp(ctx, 18);
         int v = dp(ctx, 14);
         row.setPadding(h, v, h, v);
-        try {
-            TypedValue tv = new TypedValue();
-            if (ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-                    && tv.resourceId != 0) {
-                row.setBackgroundResource(tv.resourceId);
-            }
-        } catch (Throwable ignored) {
+        int sbg = selectableBackground(ctx);
+        if (sbg != 0) {
+            row.setBackgroundResource(sbg);
         }
         return row;
     }
 
-    private static String accountLabel(long mid, long current, String name) {
-        StringBuilder sb = new StringBuilder();
+    private static int selectableBackground(Context ctx) {
+        try {
+            TypedValue tv = new TypedValue();
+            if (ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+                    && tv.resourceId != 0) {
+                return tv.resourceId;
+            }
+        } catch (Throwable ignored) {
+        }
+        return 0;
+    }
+
+    private static String accountLabel(long mid, String name) {
         if (name != null && name.length() > 0) {
-            sb.append(name).append("（UID ").append(mid).append("）");
-        } else {
-            sb.append("UID ").append(mid);
+            return name + "（UID " + mid + "）";
         }
-        if (current >= 0 && mid == current) {
-            sb.append("  · 当前");
-        }
-        return sb.toString();
+        return "UID " + mid;
     }
 
     // ------------------------------------------------------------------ account data (reflection)
@@ -422,10 +466,12 @@ public final class HDAccountSwitchHelper {
                     if ("invoke".equals(name) && args != null && args.length >= 1 && args[0] != null) {
                         try {
                             Object bundle = args[0];
-                            Method put = bundle.getClass().getMethod("put", String.class, Object.class);
+                            Class<?> mbl = Class.forName("com.bilibili.lib.blrouter.MutableBundleLike", false, cl);
+                            Method put = mbl.getMethod("put", String.class, String.class);
                             put.invoke(bundle, "scene", "main");
                             put.invoke(bundle, "key_prompt_scene", "main.my-information.my-login.0.click");
-                        } catch (Throwable ignored) {
+                        } catch (Throwable t) {
+                            HDResponsiveUi.dbg("login extras put failed: " + t);
                         }
                         return unit;
                     }
@@ -456,7 +502,8 @@ public final class HDAccountSwitchHelper {
                 }
             }
             if (routeTo != null) {
-                routeTo.invoke(null, req, act);
+                Object resp = routeTo.invoke(null, req, act);
+                HDResponsiveUi.dbg("login route resp=" + resp);
                 return;
             }
         } catch (Throwable t) {

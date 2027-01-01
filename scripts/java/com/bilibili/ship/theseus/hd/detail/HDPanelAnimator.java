@@ -69,10 +69,13 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
     private HDPanelAnimator() {
     }
 
+    private static WeakReference<Activity> sDrawerAct; // hdUi33DrawerFullscreenIcon: activity for button icon sync
+
     public static void setCollapsed(Activity activity, boolean collapse) {
         if (activity == null) {
             return;
         }
+        sDrawerAct = new WeakReference<Activity>(activity);
         if (tv.danmaku.bilibilihd.ui.HDResponsiveUi.isActivityConfigPortrait(activity)) {
             // The panel is not a side drawer in portrait (the player page splits vertically).
             return;
@@ -258,6 +261,11 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         }
     }
 
+    /** hdUi33DrawerFullscreenIcon: true while the drawer is animating towards the collapsed state. */
+    public static boolean isCollapsingDrawer() {
+        return sAnimator != null && sTargetCollapsed;
+    }
+
     private static void cancelRunning() {
         ValueAnimator running = sAnimator;
         if (running != null) {
@@ -334,6 +342,14 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         coord.setLayoutParams(lp);
         coord.requestLayout();
         content.requestLayout();
+        // hdUi33DrawerFullscreenIcon: keep the bottom-right fullscreen button in sync with the drawer state
+        try {
+            Activity act = sDrawerAct != null ? sDrawerAct.get() : null;
+            if (act != null) {
+                tv.danmaku.bilibilihd.ui.HDPlayerPortraitHelper.onDrawerPanelState(act, collapse);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static boolean isConstraintLp(Object lp) {

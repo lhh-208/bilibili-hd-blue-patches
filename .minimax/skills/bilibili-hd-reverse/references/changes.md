@@ -270,3 +270,13 @@
 - **根因**：`res/layout/hd_bili_pegasus_list_item_small_cover_base_v5.xml` 封面取 `hd_pegasus_large_cover_width_hot=193dp` / `_height_hot=122dp`（仅该布局使用），竖屏单卡 325dp 宽时右侧标题 / UP / 播放量仅剩 100dp。
 - **修复**：两个 dimen 各缩小 25% → 145dp / 92dp（标记 `hdUi32HotCoverShrink`）。
 - **验证**：竖屏封面 410×259px→308×196px，标题区 100→148dp（+48%），副文案 67→115dp，卡片高 151.5→122dp；横屏同布局生效（卡片 550dp，标题 374dp）。`reproduce_all.sh` 接入 ui31/ui32，共 56 项 markers 全过；APK MD5 `b453d0feb6d9833586b7ce5e4d609859`（134,777,125 字节）。
+
+## ui33（2027-01-02 凌晨）：横屏右滑收起简介卡片（伪全屏）后，右下角全屏按钮应为「收起 / 切回半屏」（`apply_ui33_fixes.py` + `HDPlayerPortraitHelper` / `HDPanelAnimator` + `GeminiPlayerFullscreenWidget`）
+- **现象**（荣耀 HEY2-W09，2560×1600 横屏）：在视频区右滑收起右侧简介卡片（视频铺满全屏）后，点视频唤出控制条，右下角仍显示「进入全屏（展开）」图标，且点击它会走原生全屏而不是把简介卡片收回来。
+- **回归原因**：ui16 曾把面板切换委托给原生屏幕状态仓库 `screenstate/d` 的 `e()/g()`，原生 ScreenState 变化会同步切换全屏/半屏控制条（全屏控制条右下角是 `bbplayer_fullscreen_half`「切回半屏/收起」）；ui26 为顺滑抽屉动画回退到纯 translationX 的 `HDPanelAnimator`（不再调 `repo.e()/g()`）后，抽屉收起只改了 `coordinator_layout` / `content_container` 布局，App 的 ScreenState 仍是「半屏」——半屏控制条的 `GeminiPlayerFullscreenWidget(gemini_halfscreen_expand)` 图标与点击逻辑都还是「展开」。
+- **修复**（不调原生 repo，避免 300~400ms 主线程阻塞，也不触发布局）：
+  - `HDPlayerPortraitHelper.java`：新增 `isDrawerPseudoFullscreen(activity)`（横屏 + 非原生全屏 + 简介面板被抽屉隐藏 / 正朝收起动画中）、`onFullscreenWidgetIcon(widget)`（伪全屏时把按钮图标换成 `ic_player_fullscreen_switch_halfscreen` 0x7f08103d，与原生全屏控制条右下角同款）、`onDrawerFullscreenButtonClick(widget)`（伪全屏时点击 = `HDPanelAnimator.setCollapsed(false)` 把简介卡片滑回来并消费点击，不进原生全屏）、`onDrawerPanelState(activity, collapsed)`（抽屉稳定态刷新图标：展开时反射控件自带 `b2()` 按横/竖视频恢复原生展开图标）；
+  - `HDPanelAnimator.java`：记录当前 Activity；新增 `isCollapsingDrawer()`；`applyStable()` 末尾回调 `onDrawerPanelState`；
+  - `GeminiPlayerFullscreenWidget.smali`：`b2()` 末尾调用 `onFullscreenWidgetIcon(p0)`（控件每次激活 `onWidgetActive` 都会重走 `b2()`，控制条再次显示时图标仍是「收起」）；`onClick()` 开头调用 `onDrawerFullscreenButtonClick(p0)`，返回 true 直接 return。
+  - 注意：`apply_ui26_fixes.py` 每次都会整文件重写 `HDPanelAnimator.java` / `HDPlayerPortraitHelper.java`（模板不含本补丁），故 `apply_ui33_fixes.py` 放在 ui26 之后（`reproduce_all.sh` 主循环与增量段末尾）；方法名避开 `interceptFullscreenClick` 子串以免误触 ui26 的 21m marker。
+- **真机验证**（APK MD5 `00739b3adc253b388c104edd9c4b912c`，134,777,125 字节，设备 base.apk 同 MD5）：右滑收起 → 控制条右下角图标变为「切回半屏 / 收起」（截图放大与 `ic_player_fullscreen_switch_halfscreen` 字形一致，`gemini_halfscreen_expand` 仍是同一控件）→ 点击该按钮：`coordinator_layout` 回到 0,0-1763,1532、`content_container` VISIBLE 1763..2560（简介卡片恢复），图标恢复「展开」字形；面板展开态点右下角按钮仍走原生全屏（`bbplayer_fullscreen_half` 出现、`coordinator_layout` 0,0-2560,1600），再点原生半屏按钮可正常回到两列。`reproduce_all.sh` 59 项 markers 全过。

@@ -435,6 +435,98 @@ public final class HDPlayerPortraitHelper {
         }, 600L);
     }
 
+    // ---- hdUi33DrawerFullscreenIcon: 抽屉收起简介卡片后的「伪全屏」按钮/图标同步 ----
+    // 抽屉收起后 content_container 为 GONE、视频全宽，但 App ScreenState 仍是半屏：半屏控制条右下角
+    // 仍是 GeminiPlayerFullscreenWidget(gemini_halfscreen_expand，「进入全屏」图标)。这里把它改成原生全屏
+    // 控制条同款的「切回半屏 / 收起」图标，点击时恢复简介卡片（不再进入原生全屏、不触发 repo 重排）。
+    private static final int ID_HALFSCREEN_EXPAND = 0x7f0912be;
+    private static final int DRAWABLE_FULLSCREEN_SWITCH_HALF = 0x7f08103d;
+    private static final int DRAWABLE_FULLSCREEN_EXPAND_H = 0x7f081052;
+
+    /** True when the intro panel was hidden by our landscape drawer and the player is not natively fullscreen. */
+    public static boolean isDrawerPseudoFullscreen(Activity activity) {
+        try {
+            if (activity == null || isActivityPortraitLocal(activity)) {
+                return false;
+            }
+            if (HDPanelAnimator.isNativeFullscreen(activity)) {
+                return false;
+            }
+            if (HDPanelAnimator.isCollapsingDrawer()) {
+                return true;
+            }
+            View content = activity.findViewById(ID_CONTENT);
+            return content != null && content.getVisibility() != View.VISIBLE;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Hook at the start of GeminiPlayerFullscreenWidget.onClick: in pseudo fullscreen the button reveals the panel. */
+    public static boolean onDrawerFullscreenButtonClick(View widget) {
+        try {
+            if (widget == null) {
+                return false;
+            }
+            Activity a = findActivity(widget.getContext());
+            if (a == null || a.isFinishing() || !isDrawerPseudoFullscreen(a)) {
+                return false;
+            }
+            HDResponsiveUi.dbg("fullscreen button in drawer pseudo fullscreen -> reveal intro panel");
+            HDPanelAnimator.setCollapsed(a, false);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /** Hook at the end of GeminiPlayerFullscreenWidget.b2(): switch to the half-screen (collapse) icon when collapsed. */
+    public static void onFullscreenWidgetIcon(View widget) {
+        try {
+            if (widget == null || !(widget instanceof android.widget.ImageView)) {
+                return;
+            }
+            Activity a = findActivity(widget.getContext());
+            if (a == null || !isDrawerPseudoFullscreen(a)) {
+                return;
+            }
+            android.graphics.drawable.Drawable d = a.getDrawable(DRAWABLE_FULLSCREEN_SWITCH_HALF);
+            if (d != null) {
+                ((android.widget.ImageView) widget).setImageDrawable(d);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Called by HDPanelAnimator when our drawer reaches its stable state: refresh the fullscreen button icon. */
+    public static void onDrawerPanelState(Activity activity, boolean collapsed) {
+        try {
+            if (activity == null || isActivityPortraitLocal(activity)) {
+                return;
+            }
+            View w = activity.findViewById(ID_HALFSCREEN_EXPAND);
+            if (w == null || !(w instanceof android.widget.ImageView)) {
+                return;
+            }
+            if (collapsed) {
+                onFullscreenWidgetIcon(w);
+                return;
+            }
+            // Expanded: let the widget recompute its native expand icon (horizontal / vertical video).
+            try {
+                Method b2 = w.getClass().getDeclaredMethod("b2");
+                b2.setAccessible(true);
+                b2.invoke(w);
+            } catch (Throwable ignored) {
+                android.graphics.drawable.Drawable d = activity.getDrawable(DRAWABLE_FULLSCREEN_EXPAND_H);
+                if (d != null) {
+                    ((android.widget.ImageView) w).setImageDrawable(d);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static Activity findActivity(Context ctx) {
         while (ctx != null) {
             if (ctx instanceof Activity) {

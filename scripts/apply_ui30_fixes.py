@@ -44,6 +44,17 @@ REL_STORE = 'smali_classes16/tv/danmaku/bili/ui/theme/ThemeStoreActivity$l.smali
 REL_DARK = 'smali_classes23/com/bilibili/app/preferences/activity/DarkModeSettingActivity.smali'
 REL_SPLASH_NIGHT = 'res/drawable-night/layerlist_splash.xml'
 
+# 开屏页根布局（MainActivityV2 冷启动时显示的 SplashModDownloadFragment 等）背景写死 @color/white，
+# 夜间仍是纯白；统一改用 @color/Wh0（日间 #ffffffff / 夜间 #17181a）。
+SPLASH_MARK = 'hdUi30NightSplashBg'
+SPLASH_LAYOUTS = [
+    'res/layout/bili_layout_fragment_splash_mod_download.xml',   # SplashModDownloadFragment：2233 插画 + 底部 logo
+    'res/layout/bili_app_fragment_splash.xml',                   # SplashContainerView 根容器
+    'res/layout/bili_app_layout_brand_splash_fragment.xml',      # 品牌开屏
+    'res/layout/bili_app_fragment_user_splash.xml',              # 用户开屏
+    'res/layout/splash_fragment_event_splash.xml',               # 活动开屏
+]
+
 HELPER = 'Ltv/danmaku/bilibilihd/ui/HDNightModeHelper;'
 
 # 1) a$d.g(Z)Z: 未显式设置时默认 true
@@ -216,9 +227,31 @@ def night_splash():
     print(PREFIX + 'APPLIED night splash drawable (' + REL_SPLASH_NIGHT + ', #17181a)')
 
 
+def splash_pages():
+    for rel in SPLASH_LAYOUTS:
+        p = os.path.join(OUT, rel)
+        if not os.path.exists(p):
+            raise SystemExit(PREFIX + 'FAIL missing ' + rel)
+        txt = io.open(p, encoding='utf-8').read()
+        if SPLASH_MARK in txt:
+            print(PREFIX + 'SKIP splash page already night-aware: ' + rel)
+            continue
+        old = 'android:background="@color/white"'
+        n = txt.count(old)
+        if n != 1:
+            raise SystemExit('%sFAIL %s background anchor count=%d (expected 1)' % (PREFIX, rel, n))
+        backup(rel)
+        txt = txt.replace(old, 'android:background="@color/Wh0"', 1)
+        first, sep, rest = txt.partition('\n')
+        txt = first + sep + '<!-- ' + SPLASH_MARK + ': 开屏背景改用 Wh0（日间 #ffffffff / 夜间 #17181a） -->\n' + rest
+        io.open(p, 'w', encoding='utf-8', newline='\n').write(txt)
+        print(PREFIX + 'APPLIED splash page bg @color/white -> @color/Wh0: ' + rel)
+
+
 if __name__ == '__main__':
     patch(REL_PREF, PREF_OLD, PREF_NEW, 'night follow-system default true (a$d.g)')
     patch(REL_MIG, MIG_OLD, MIG_NEW, 'night follow-system migration default true (c$c.d)')
     patch(REL_THEME, THEME_OLD, THEME_NEW, 'isNightFollowSystem -> local prefs (default follow system)')
     remember_sites()
     night_splash()
+    splash_pages()

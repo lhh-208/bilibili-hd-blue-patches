@@ -280,3 +280,9 @@
   - `GeminiPlayerFullscreenWidget.smali`：`b2()` 末尾调用 `onFullscreenWidgetIcon(p0)`（控件每次激活 `onWidgetActive` 都会重走 `b2()`，控制条再次显示时图标仍是「收起」）；`onClick()` 开头调用 `onDrawerFullscreenButtonClick(p0)`，返回 true 直接 return。
   - 注意：`apply_ui26_fixes.py` 每次都会整文件重写 `HDPanelAnimator.java` / `HDPlayerPortraitHelper.java`（模板不含本补丁），故 `apply_ui33_fixes.py` 放在 ui26 之后（`reproduce_all.sh` 主循环与增量段末尾）；方法名避开 `interceptFullscreenClick` 子串以免误触 ui26 的 21m marker。
 - **真机验证**（APK MD5 `00739b3adc253b388c104edd9c4b912c`，134,777,125 字节，设备 base.apk 同 MD5）：右滑收起 → 控制条右下角图标变为「切回半屏 / 收起」（截图放大与 `ic_player_fullscreen_switch_halfscreen` 字形一致，`gemini_halfscreen_expand` 仍是同一控件）→ 点击该按钮：`coordinator_layout` 回到 0,0-1763,1532、`content_container` VISIBLE 1763..2560（简介卡片恢复），图标恢复「展开」字形；面板展开态点右下角按钮仍走原生全屏（`bbplayer_fullscreen_half` 出现、`coordinator_layout` 0,0-2560,1600），再点原生半屏按钮可正常回到两列。`reproduce_all.sh` 59 项 markers 全过。
+
+
+### ui30 补充（2027-01-02）：开屏页（2233 插画 + 底部 logo）夜间仍白底
+- 现象：夜间模式冷启动时，`MainActivityV2` 里显示的 `SplashModDownloadFragment` 仍是白底——它用布局 `bili_layout_fragment_splash_mod_download.xml`（根 `LinearLayout android:background="@color/white"` + 居中 `ic_splash_default` 插画 + 底部 `ic_logo_default`），没有 night 变体；之前的 `drawable-night/layerlist_splash.xml` 只覆盖了窗口/图标开屏。
+- 修复：`apply_ui30_fixes.py` 新增 `splash_pages()`，把 5 个开屏页根布局的 `@color/white` 背景改为 `@color/Wh0`（日间 #ffffffff / 夜间 #17181a，取 `values-night/colors.xml`）：`bili_layout_fragment_splash_mod_download.xml`、`bili_app_fragment_splash.xml`、`bili_app_layout_brand_splash_fragment.xml`、`bili_app_fragment_user_splash.xml`、`splash_fragment_event_splash.xml`（每处插入 `<!-- hdUi30NightSplashBg ... -->` 标记，幂等）。
+- 验证：真机夜间冷启动 2233 开屏页背景变为深色 #17181a、logo 正常，用户确认已修好；`reproduce_all.sh` 新增 marker 31b（共 60 项校验）。

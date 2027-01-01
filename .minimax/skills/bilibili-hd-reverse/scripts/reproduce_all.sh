@@ -176,7 +176,7 @@ fi
 "$PY" scripts/apply_ui32_fixes.py
 "$PY" scripts/apply_ui33_fixes.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (59 checks) =="
+  echo "== [4/5] Workspace marker verification (60 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -235,6 +235,7 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "29 follow-system reads local prefs (ui30)" "smali_classes7/com/bilibili/lib/ui/util/MultipleThemeUtils.smali" "HDNightModeHelper;->isFollowSystem"
   need "30 follow-system writes remembered (ui30)" "smali_classes23/com/bilibili/app/preferences/activity/DarkModeSettingActivity.smali" "HDNightModeHelper;->rememberFollowSystem"
   need "31 night splash drawable (ui30)" "res/drawable-night/layerlist_splash.xml" "#17181a"
+  need "31b splash pages night bg (ui30)" "res/layout/bili_layout_fragment_splash_mod_download.xml" "hdUi30NightSplashBg"
   need "32 mine toggle hugs sidebar card (ui31)" "res/layout/bili_app_fragment_hd_mine.xml" "hdUi31ChipOnCardEdge"
   need "33 portrait mine content pad 244dp (ui31)" "smali_classes16/tv/danmaku/bilibilihd/ui/HDUiOrientationHelper.smali" "hdUi31CompactMinePad"
   need "34 mine expand pad dynamic (ui32)" "smali_classes16/tv/danmaku/bilibilihd/ui/main/mine/HdMineSidebarController.smali" "hdUi32DynamicMinePad"

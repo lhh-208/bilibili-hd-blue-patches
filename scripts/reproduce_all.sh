@@ -153,6 +153,8 @@ for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixe
   "$PY" "scripts/$s"
 done
 "$PY" "scripts/apply_ui39_keyboard_shortcuts.py"
+"$PY" "scripts/apply_ui39_mid_split.py"
+"$PY" "scripts/apply_ui39b_playlist_touch.py"
 
 fi
 # Incremental idempotent ui16/ui17 follow-up patches (also run on already-patched trees)
@@ -188,8 +190,9 @@ fi
 "$PY" scripts/apply_ui38_fixes.py
 "$PY" scripts/apply_ui39_keyboard_shortcuts.py
 "$PY" scripts/apply_ui39_mid_split.py
+"$PY" scripts/apply_ui39b_playlist_touch.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (71 checks) =="
+  echo "== [4/5] Workspace marker verification (72 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -238,6 +241,7 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   need "39a keyboard shortcuts detail hook (ui39)" "smali_classes9/com/bilibili/ship/theseus/hd/detail/HDUnitedBizDetailsActivity.smali" "HDKeyboardShortcutHelper;->dispatchKeyEvent"
   need "39b keyboard shortcuts bangumi hook (ui39)" "smali_classes25/com/bilibili/bangumi/ui/page/detail/BangumiDetailActivityV3.smali" "HDKeyboardShortcutHelper;->dispatchKeyEvent"
   need "39c keyboard shortcuts playlist hook (ui39)" "smali_classes9/com/bilibili/ship/theseus/playlist/HDUnitedPlaylistActivity.smali" "HDKeyboardShortcutHelper;->dispatchKeyEvent"
+  need "39g playlist touch gesture hook (ui39b)" "smali_classes9/com/bilibili/ship/theseus/playlist/HDUnitedPlaylistActivity.smali" "HDIntroSwipeHelper;->onTouch"
   if grep -qF "hdUi39Keys" scripts/java/tv/danmaku/bilibilihd/ui/HDKeyboardShortcutHelper.java; then echo "  ok   39d keyboard helper java (ui39)"; else echo "  MISS 39d keyboard helper java (ui39)" >&2; FAIL=1; fi
   if grep -qF "hdUi39MidSplit" scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java; then echo "  ok   39e mid-split swipe helper java (ui39)"; else echo "  MISS 39e mid-split swipe helper java (ui39)" >&2; FAIL=1; fi
   if grep -qF "HDKeyboardShortcutHelper.seekBy" scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java; then echo "  ok   39f mid-split rewind calls seekBy (ui39)"; else echo "  MISS 39f mid-split rewind calls seekBy (ui39)" >&2; FAIL=1; fi

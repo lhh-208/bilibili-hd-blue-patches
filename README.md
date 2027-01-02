@@ -40,6 +40,7 @@
 │   ├── build_apk.sh                # 回编译 + javac/d8 编译 Java helper 并注入 classes25.dex + zipalign + apksigner
 │   ├── verify_apk.sh               # 只读验收：签名、25 个 dex、包名/版本号
 │   ├── java/                       # 本项目原创的 Java 辅助类源码（含 HDCommentImageUploader 等）
+│   ├── install_device.py          # ★ 一键装机：自动确认荣耀/华为「安装保护」弹窗，adb install 无需手工点
 │   └── apply_*.py / recolor*.py / patch_*.py / fix_const16.py
 ├── docs/CHANGES.md                 # v1–v9 及 ui10–ui33 逐轮改动详解、已知边界
 └── .minimax/skills/bilibili-hd-reverse/   # 可直接拷进任意工作区的 MiniMax Code Skill

@@ -303,3 +303,20 @@
   - `All markers OK`（60 项全过）；
   - 打包/对齐/签名成功：`Verified using v1/v2/v3: true`，注入 `classes25.dex`，产物 134,777,125 字节（MD5 每次构建不同）；
   - 仓库脚本不再依赖 APK 变体或旧解码树。
+## ui36（2027-01-02 下午）：横屏半屏也显示清晰度切换入口（apply_ui36_fixes.py + HDDrawerQualityHelper）
+- **现象**：横屏播放页只有点右下角全屏 icon 进入原生全屏后，底部控制条才有清晰度控件（如 "4K"，点击弹原生清晰度列表）；横屏普通半屏（简介展开）和右滑收起简介的「伪全屏」底部只有倍速控件，没有清晰度入口。
+- **根因**：原生清晰度控件 TheseusPlayerQualitySwitchWidget 只在横屏全屏控制条 theseus_hd_controller_landscape_fullscreen.xml（bottom_end_widget_group）里创建；半屏控制条 theseus_hd_controller_half_screen.xml 的 right_bottom_widget_group（0x7f092e13）只有倍速等控件。抽屉收起简介（HDPanelAnimator translationX，ui26）不改变 App ScreenState，仍是 HALF_SCREEN，所以半屏/伪全屏都没有清晰度入口。
+- **修复**（不新增 smali 补丁）：
+  - 新增 `scripts/java/tv/danmaku/bilibilihd/ui/HDDrawerQualityHelper.java`（编译进 classes25.dex，标记 hdUi36DrawerQualitySwitch）：运行时 BFS 找到 Theseus 统一播放器的 widget 工厂（com.bilibili.app.gemini.player.widget.a，且 builder 必须是 ControlContainerSetup$b —— 页面里还存在 oldway 工厂，其 builder 对 uh.a 直接返回 null，必须按 builder 过滤）；调用 factory.a(Class.forName("uh.a"), ControlContainerType.HALF_SCREEN) 创建原生 TheseusPlayerQualitySwitchWidget；从 ControlContainer 视图（0x7f090959）字段 a 取 PlayerContainer，用 wz2.a.b(widget, playerContainer) 注入 @InjectPlayerService 字段后再 onWidgetActive()（否则 mControlContainerService 等为 null，onWidgetActive 抛异常，无点击监听/无清晰度文字）；插入 right_bottom_widget_group（倍速右侧、右下角全屏按钮左侧）；移除时 onWidgetInactive() + wz2.a.c() 解绑。
+  - 横屏且非原生全屏时始终显示该控件（简介展开半屏与抽屉收起伪全屏都显示）；进入原生全屏隐藏它，由原生全屏控制条自带的清晰度控件接管；竖屏移除。
+  - 全局布局监听按当前状态同步控件增减，覆盖退出原生全屏、旋转、控制器重建等不经过抽屉动画的时序；组件晚于 Activity 创建时做 250/600/1200/2500ms 短延迟重试。
+  - `HDPlayerPortraitHelper.java` 复用 ui33 三个 hook 调用 sync：onFullscreenWidgetIcon -> sync(a, true)、onDrawerPanelState -> 竖屏 false / 横屏 true、onScreenStateFullscreen(true) -> false。
+  - `apply_ui36_fixes.py`（幂等，标记 hdUi36DrawerQualitySwitch，备份 work/orig_ui36_backup/）在 ui26 重写 + ui33/ui34 之后注入这三处 hook；接入 reproduce_all.sh（主循环 + 尾部无条件执行），新增 marker 42（marker 总数 63）。
+- **真机验证**（荣耀 HEY2-W09 A3FEUN3C22G00382，横屏锁定；APK MD5 09b14212e3d91cfc2467f08d7c99b55a，134,785,317 字节，v1/v2/v3 验签 true，注入 classes25.dex，63 项 markers 全过）：
+  - 横屏半屏（简介展开）：半屏控制条出现 TheseusPlayerQualitySwitchWidget（倍速右侧、全屏按钮左侧，文本 4K/1080P）；
+  - 右滑收起简介（伪全屏）：控件保留；点它弹出原生清晰度列表（自动 / 4K 超高清 / 大会员 / 1080P 60帧 / 大会员 / 1080P 高清 / 720P 准高清 / 480P 标清 / 360P 流畅），点「1080P 高清」提示已成功切换、控件文本宽度 83→137（4K→1080P）；
+  - 简介展开态点清晰度控件同样弹原生清晰度列表；伪全屏点右下角按钮恢复简介卡片后控件仍在；
+  - 进入原生全屏：半屏控件移除、仅原生全屏控制条控件存在（无重复）；退出原生全屏回到横屏半屏：半屏控件恢复一个且文本同步为 1080P；
+  - 旋转竖屏：控件移除；转回横屏：控件恢复；
+  - 退出播放页回首页、进程存活、crash buffer 为空。
+

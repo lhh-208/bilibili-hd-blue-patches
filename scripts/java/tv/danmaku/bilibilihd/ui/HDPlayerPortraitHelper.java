@@ -221,6 +221,12 @@ public final class HDPlayerPortraitHelper {
         sLastInnerH = -1; // hdUi20FullscreenLp: reset cached inner height so exit restores it
         if (fullscreen) {
             sPanelRevealPending = false;
+            // hdUi36DrawerQualitySwitch: native fullscreen has its own quality switch; drop our drawer one
+            Activity fsAct = sPlayerActivity != null ? sPlayerActivity.get() : null;
+            if (fsAct == null && sActivity != null) {
+                fsAct = sActivity.get();
+            }
+            HDDrawerQualityHelper.sync(fsAct, false);
             return;
         }
         final Activity exitAct = sPlayerActivity != null ? sPlayerActivity.get() : null;
@@ -487,7 +493,14 @@ public final class HDPlayerPortraitHelper {
                 return;
             }
             Activity a = findActivity(widget.getContext());
-            if (a == null || !isDrawerPseudoFullscreen(a)) {
+            if (a == null) {
+                return;
+            }
+            boolean pseudo = isDrawerPseudoFullscreen(a);
+            // hdUi36DrawerQualitySwitch: the quality switch is shown in all landscape half-screen states
+            // (intro panel expanded or drawer-collapsed pseudo fullscreen); helper excludes portrait/fullscreen.
+            HDDrawerQualityHelper.sync(a, true);
+            if (!pseudo) {
                 return;
             }
             android.graphics.drawable.Drawable d = a.getDrawable(DRAWABLE_FULLSCREEN_SWITCH_HALF);
@@ -501,9 +514,16 @@ public final class HDPlayerPortraitHelper {
     /** Called by HDPanelAnimator when our drawer reaches its stable state: refresh the fullscreen button icon. */
     public static void onDrawerPanelState(Activity activity, boolean collapsed) {
         try {
-            if (activity == null || isActivityPortraitLocal(activity)) {
+            if (activity == null) {
                 return;
             }
+            if (isActivityPortraitLocal(activity)) {
+                HDDrawerQualityHelper.sync(activity, false); // hdUi36DrawerQualitySwitch: never in portrait
+                return;
+            }
+            // hdUi36DrawerQualitySwitch: landscape half-screen (expanded or pseudo fullscreen) keeps the
+            // native quality switch; helper excludes portrait/fullscreen.
+            HDDrawerQualityHelper.sync(activity, true);
             View w = activity.findViewById(ID_HALFSCREEN_EXPAND);
             if (w == null || !(w instanceof android.widget.ImageView)) {
                 return;
@@ -736,9 +756,49 @@ public final class HDPlayerPortraitHelper {
         View divider = new View(ctx);
         divider.setBackgroundColor(0xFFE4E4E4);
 
-        ll.addView(top, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.5f));
+        // hdUi34NoWeightMeasure: do NOT use width=0 + weight for the two columns. LinearLayout's
+        // first measure pass hands weighted children an UNSPECIFIED width; RecyclerView then measures
+        // its items unbounded and Compose layouts inside (OGV intro headline: OGVHeadlineTitleKt,
+        // fixedWidth(maxWidth - 69)) crash with "Can't represent a size of 2147483578 in Constraints"
+        // when an OGV/bangumi detail page is opened in portrait. Use fixed pixel widths instead and
+        // keep them in sync on layout changes.
+        int slotTotal = content.getWidth();
+        if (slotTotal <= 0) {
+            slotTotal = ctx.getResources().getDisplayMetrics().widthPixels;
+        }
+        if (slotTotal <= 0) {
+            slotTotal = 1080;
+        }
+        int slotHalf = Math.max(0, (slotTotal - 2) / 2);
+        int slotRest = Math.max(0, slotTotal - 2 - slotHalf);
+        ll.addView(top, new LinearLayout.LayoutParams(slotHalf, ViewGroup.LayoutParams.MATCH_PARENT));
         ll.addView(divider, new LinearLayout.LayoutParams(2, ViewGroup.LayoutParams.MATCH_PARENT));
-        ll.addView(bottom, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.5f));
+        ll.addView(bottom, new LinearLayout.LayoutParams(slotRest, ViewGroup.LayoutParams.MATCH_PARENT));
+        final FrameLayout fTopSlot = top;
+        final FrameLayout fBottomSlot = bottom;
+        ll.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
+            @Override
+            public void onLayoutChange(View v, int l, int t, int r, int b, int ol, int ot, int or, int ob) {
+                int w = r - l;
+                if (w <= 0) {
+                    return;
+                }
+                int half = Math.max(0, (w - 2) / 2);
+                int rest = Math.max(0, w - 2 - half);
+                ViewGroup.LayoutParams lpTop = fTopSlot.getLayoutParams();
+                if (lpTop != null && lpTop.width != half) {
+                    lpTop.width = half;
+                    lpTop.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                    fTopSlot.setLayoutParams(lpTop);
+                }
+                ViewGroup.LayoutParams lpBottom = fBottomSlot.getLayoutParams();
+                if (lpBottom != null && lpBottom.width != rest) {
+                    lpBottom.width = rest;
+                    lpBottom.height = ViewGroup.LayoutParams.MATCH_PARENT;
+                    fBottomSlot.setLayoutParams(lpBottom);
+                }
+            }
+        });
 
         ViewGroup.LayoutParams fillLp = createFillConstraintLp();
         if (fillLp == null) {

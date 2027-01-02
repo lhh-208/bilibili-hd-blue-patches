@@ -144,7 +144,7 @@ echo "== [2/5] UI fixes ui2 + frosted capsule navigation =="
 "$PY" scripts/patch_mine_icon_tint.py work/apktool-out
 
 echo "== [3/5] UI fixes ui3 .. ui9 =="
-for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py apply_ui28_fixes.py apply_ui29_fixes.py apply_ui30_fixes.py apply_ui31_fixes.py apply_ui32_fixes.py apply_ui33_fixes.py apply_ui34_fixes.py apply_ui35_quality_default.py; do
+for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py apply_ui28_fixes.py apply_ui29_fixes.py apply_ui30_fixes.py apply_ui31_fixes.py apply_ui32_fixes.py apply_ui33_fixes.py apply_ui34_fixes.py apply_ui35_quality_default.py apply_ui36_fixes.py; do
   "$PY" "scripts/$s"
 done
 
@@ -177,8 +177,9 @@ fi
 "$PY" scripts/apply_ui33_fixes.py
 "$PY" scripts/apply_ui34_fixes.py
 "$PY" scripts/apply_ui35_quality_default.py
+"$PY" scripts/apply_ui36_fixes.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (62 checks) =="
+  echo "== [4/5] Workspace marker verification (63 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -248,6 +249,7 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   if grep -qF "hdUi33DrawerFullscreenIcon" "scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java" && grep -qF "isCollapsingDrawer" "scripts/java/com/bilibili/ship/theseus/hd/detail/HDPanelAnimator.java"; then echo "  ok   39 panel drawer state syncs button icon (ui33)"; else echo "  MISS 39 panel drawer state syncs button icon (ui33)" >&2; FAIL=1; fi
   if grep -qF "hdUi34NoWeightMeasure" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" && grep -qF "slotHalf" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" && ! grep -qF "LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 0.5f)" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java"; then echo "  ok   40 portrait slots fixed pixel width, no weight measure (ui34)"; else echo "  MISS 40 portrait slots fixed width (ui34: OGV portrait crash if weights come back)" >&2; FAIL=1; fi
   if grep -qF "hdUi35RememberQn" "$T/smali_classes10/com/bilibili/ship/theseus/united/player/QualityStrategyProvider.smali" && grep -qF "hdUi35InitialQn" "$T/smali_classes10/com/bilibili/ship/theseus/united/player/QualityStrategyProvider.smali" && grep -qF "applyInitialCap" "scripts/java/tv/danmaku/bilibilihd/ui/HDQualityPreference.java"; then echo "  ok   41 remember user quality for new videos (ui35)"; else echo "  MISS 41 remember user quality for new videos (ui35)" >&2; FAIL=1; fi
+  if grep -qF "hdUi36DrawerQualitySwitch" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" && grep -qF "HDDrawerQualityHelper.sync(a, true)" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" && grep -qF "HDDrawerQualityHelper.sync(activity, true)" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" && grep -qF "HDDrawerQualityHelper.sync(fsAct, false)" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" && grep -qF "hdUi36DrawerQualitySwitch" "scripts/java/tv/danmaku/bilibilihd/ui/HDDrawerQualityHelper.java"; then echo "  ok   42 landscape half-screen quality switch (ui36)"; else echo "  MISS 42 landscape half-screen quality switch (ui36)" >&2; FAIL=1; fi
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" != "1" ]; then die "Marker verification failed after applying patches. Re-run cleanly with REDECODE=1"; fi
   echo "[repro] All markers OK"
   if [ "$FAIL" != "0" ] && [ "$IS_FULLY_PATCHED" = "1" ]; then

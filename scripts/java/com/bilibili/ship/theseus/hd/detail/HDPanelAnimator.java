@@ -509,4 +509,25 @@ public final class HDPanelAnimator implements ValueAnimator.AnimatorUpdateListen
         }
         return false;
     }
+
+    /**
+     * hdUi38StoryMode: ask the native screen-state repository (nq1.a) to switch between
+     * fullscreen (e) and half-screen (g). In story mode the coordinator fills the portrait
+     * screen; telling the player's own state machine makes it recompute the video playing area
+     * for the full portrait viewport instead of keeping the old 16:9 half-screen viewport.
+     */
+    public static boolean hdStorySetScreenState(Activity activity, boolean fullscreen) {
+        try {
+            Object repo = findRepo(activity);
+            if (repo == null) {
+                return false;
+            }
+            Method m = repo.getClass().getMethod(fullscreen ? "e" : "g");
+            m.setAccessible(true);
+            m.invoke(repo);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
 }

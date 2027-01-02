@@ -354,3 +354,41 @@
   - 重新搜索其他关键词仍带专栏页签；旋转竖屏页签同样存在；crash buffer 为空。
 
 
+
+
+## ui38（2027-01-02 晚）：竖屏模式（竖屏详情页「竖屏模式」入口 + 上下滑刷视频）（apply_ui38_fixes.py + HDStoryModeHelper）
+- **需求**：手机竖屏看视频时，增加类似手机版 B 站/短视频的「竖屏模式」：进入后视频铺满竖屏，上滑切下一个视频、下滑回上一个，返回键退出竖屏模式。
+- **现状**：HD 包里还留着原生竖屏入口控件（`GeminiPlayerFullStoryWidget` / `PlayerFullStoryWidget`）与 `StoryEntranceService`（点按后构造 `bilibili://story/<avid>?cid=...` 路由），但目标竖屏页没有打进 HD 包——模拟器实测 `IntentHandlerActivity` 直接报 `Invalid target: ... bilibili://story/...`。HD 的 Theseus 半屏控制条 `theseus_hd_controller_half_screen.xml` 里也没有 `bbplayer_halfscreen_story` 控件，因此需要自行补一套竖屏模式。
+- **实现**（不改原控制条/播放器，全部复用现有 `HDUnitedBizDetailsActivity` 详情页）：
+  - 新增 `scripts/java/tv/danmaku/bilibilihd/ui/HDStoryModeHelper.java`（纯反射，编译进 `classes25.dex`）：
+    - **入口**：与手机端一致，竖屏普通详情页在播放器半屏控制条右侧（「倍速」与全屏展开按钮之间）显示「竖屏」图标按钮（`HDStoryEntryView`：上方半透明黑底白字「竖屏」小胶囊 + 下方白色竖向四角取景框）；仅对含 bvid/aid 的 UGC 视频详情页显示（番剧/课堂等页面隐藏），横屏/全屏/竖屏模式内自动隐藏；原右上角悬浮「竖屏模式」胶囊已移除；
+    - **进入**：隐藏 `content_container` 简介/评论两栏与原生顶栏 `appbar`，`coordinator_layout`/`video_area`/`video_container` 铺满整屏（复用 `applyFullscreenLp` 的全屏参数：四边约束 parent + aspectRatio NaN），隐藏状态栏（`SYSTEM_UI_FLAG_FULLSCREEN | IMMERSIVE_STICKY`）；叠加返回箭头、「竖屏模式」标签、底部标题+UP 主+播放量信息条（半透明底）、「上滑看下一个 · 下滑看上一个」提示（5s 后自动隐藏）、加载中指示；横屏 16:9 视频在竖屏内等比铺满宽、上下留黑边（与手机版竖屏模式观感一致）；
+    - **上滑**：后台线程请求公开接口 `/x/web-interface/view`（取当前视频标题/UP/播放量，支持 bvid 或 aid 入口）与 `/x/web-interface/archive/related`（取推荐列表，过滤标题含「失效/合同不可见」或 cid<=0 的失效稿件），选第一个本会话未看过的条目，以 `bilibili://video/<bvid>` 路由新开 `HDUnitedBizDetailsActivity` 压栈（`hd_story_in_bottom` / `hd_story_out_top` 220ms 上下滑动动画）；新 Activity 在 `HDPlayerPortraitHelper.apply` 中被 `onApplyStory` 自动接管为竖屏模式并预取自己的推荐列表；会话级 `sSeen` 保证前进不重复；
+    - **下滑**：压栈深度 > 0 时 `finish()` 当前页返回上一视频（`hd_story_in_top` / `hd_story_out_bottom` 动画）；在第一个视频上下滑则直接退出竖屏模式恢复两栏详情页；
+    - **返回键 / 叠加层返回箭头**：结束整个竖屏会话（`finish` 栈内后续页面，入口视频恢复普通竖屏两栏布局并重新显示「竖屏模式」入口）；
+    - **手势**：由 `HDUnitedBizDetailsActivity.dispatchTouchEvent` 顶部钩子进入；先暂扣事件，140ms 内未定方向或判定为横向/点击时把暂扣事件原样回放到 `activity.dispatchTouchEvent`（`sDirectReplay` 防止递归），原生控制条点击/长按 2x/横向拖动进度/亮度手势都不受影响；竖向位移超 46dp 且 `|dy| > 1.2|dx|` 才判定为上下滑；
+    - **布局守护**：350ms ticker + coordinator 的 `OnGlobalLayoutListener` 重新应用竖屏全屏 LP（避免被原生布局回写）；状态栏只在进入时隐藏一次，退出时恢复原 `systemUiVisibility`。
+    - **方向锁定**：进入竖屏模式（含压栈接管的新详情页）时保存原 `requestedOrientation` 并强制 `SCREEN_ORIENTATION_PORTRAIT`，ticker 持续校验防止被改回；退出会话/下滑返回上一视频时恢复原值；竖屏模式期间不受陀螺仪/自动旋转影响、无法横屏；
+  - `HDPlayerPortraitHelper.java`：`apply()` 开头 portrait 分支调用 `HDStoryModeHelper.onApplyStory`（真则直接返回）；普通竖屏分支末尾 `syncEntry` 挂入口；全屏/横屏分支 `setEntryVisible(false)`；`attachGuard` 的 `onGlobalLayout` 对竖屏模式页面跳过两栏 LP；新增 `hdStoryApplyLayout` / `hdStoryRestorePortrait` / `hdStoryFillLp` 桥接方法（入口/叠加层用 `ConstraintLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT)` 挂到 coordinator 顶层，避免 width=0 约束参数在包裹测量时为 0）。
+  - `HDUnitedBizDetailsActivity.smali`：`dispatchTouchEvent` 顶部插入 `HDStoryModeHelper.onTouch` 钩子（消费则直接返回 true），`onBackPressed` 顶部插入 `HDStoryModeHelper.onBackPressed` 钩子（消费则直接 return-void）；均带 `hdUi38StoryMode` 标记，首次备份至 `work/orig_ui38_backup/`。
+  - `res/layout/theseus_hd_controller_half_screen.xml`：在 `right_bottom_widget_group` 与 `gemini_halfscreen_expand` 之间插入 `<tv.danmaku.bilibilihd.ui.HDStoryEntryView android:id="@+id/hd_story_entry" .../>` 并调整三者水平约束链；`apply_ui38_fixes.py` 幂等插入并备份到 `work/orig_ui38_backup/`。
+  - 新增 `res/anim/hd_story_{in_bottom,out_top,in_top,out_bottom}.xml` 四个切换动画（通过 `getIdentifier` 取 id，取不到时退化为无动画）。
+  - **原生视口同步**：`HDPanelAnimator.hdStorySetScreenState(activity, fullscreen)` 反射拿到屏幕状态仓库实现（接口 `com.bilibili.ship.theseus.united.page.screenstate.d`，实现类 `nq1.a`）：进入竖屏模式时调用 `e()`（switchToFullscreen），退出时调用 `g()`（半屏）；`applyStoryLayout`/ticker 用 `isNativeFullscreen` 防止重复调用。不切原生全屏状态时播放器仍按旧 16:9 半屏视口渲染，4:3/竖屏视频只会出现在小窗里（模拟器 4:3 视频 BV1ev411b7PX 验证：切全屏后 `visibleSize` 从 1078.875×606.375 变为 1078.875×1918.875，真机为 `updateViewport Rect(0,0 - 1600,2560)`）。
+  - **叠加层层级**：原生 `HDPlayingAreaCompoundServiceImpl`（`w()`）在切到全屏状态时会把 `video_area` 的 elevation 设为 `100f`（半屏时设回 0），导致挂在同父 coordinator 下的叠加层和原生控制条在窗口绘制顺序里落到视频 Surface 打孔之下而完全不可见（视图树/无障碍里存在且 V、截图却看不到）；`HDStoryModeHelper.ensureOverlay` 给叠加层根视图 `setElevation(200f)`，保证叠加层始终盖在 `video_area` 之上。
+  - `apply_ui38_fixes.py` 幂等（Java/smali 按 `hdUi38StoryMode` 标记跳过；控制条布局按 `HDStoryEntryView` 标记跳过；入口动画文件按内容比对），接入 `reproduce_all.sh` 主循环与尾部执行（ui37 之后），新增 marker 44（marker 总数 65）。
+- **模拟器验证**（Pixel 2 模拟器 1080×1920，最终 APK MD5 见交付记录，v1/v2/v3 验签 true）：
+  - 竖屏详情页（上方 16:9 播放器 + 下方左右两栏）点击视频唤出控制条：右侧「倍速」与全屏按钮之间出现「竖屏」图标（胶囊+竖向四角取景框），右上角不再有悬浮胶囊；
+  - 点竖屏图标进入竖屏模式：`enter story mode` → `lock portrait orientation (saved=3)` → `story layout: request native fullscreen ok=true`，`coordinator_layout` 0,0-1080,1920 铺满整屏、`content_container` GONE、`appbar` GONE、状态栏隐藏；叠加层返回箭头/「竖屏模式」/底部标题+UP 主+播放量显示正常；标题与 UP 信息由 `view` 接口正确加载（如「【官方 MV】Never Gonna Give You Up - Rick Astley」/「索尼音乐中国 · 1.1亿播放」）；
+  - 旋转锁定：竖屏模式内 `adb emu rotate` 后截图仍为 1080×1920、`coordinator_layout` 仍 0,0-1080,1920；返回键退出后日志 `restore orientation -> 3`，模拟器旋转恢复正常（`cur=1920x1080`）；
+  - 上滑：日志 `open next: BV... title=...` → `adopt next story activity ... stack=2`，新视频标题更新、相关列表加载成功（40 条，过滤失效稿件后 38 条），连续两次上滑 stack=3；
+  - 下滑：`swipe down -> previous (stack=1)`，回到上一视频且叠加层与竖屏布局保持；
+  - 返回键：`back pressed in story mode -> exit session` → `exit story mode`，任务栈只剩入口详情页（Hist 1 个），布局恢复为 coordinator 0,0-1080,607 + content 607-1794 + appbar VISIBLE，控制条内「竖屏」图标重新出现；
+  - 竖屏模式内点击视频中心能唤出原生控制条（暂停/进度/弹幕输入/倍速/全屏等），`logcat -b crash` 为空、进程存活；
+  - `SKIP_BUILD=1 reproduce_all.sh` 65 项 marker 全过（含 ui38 第 44 项），`apply_ui38_fixes.py` 重复执行 SKIP。
+- **真机验证**（荣耀 HEY2-W09 平板，Android 14，1600×2560，density 340；安装 `out/iBiliPlayer-bilibili-blue-signed.apk`，MD5 `43fa1c56813535a17256c6d8918663f0`，设备内 base.apk MD5 与之一致）：
+  - 普通竖屏详情页（BV1GJ411x7h7）点击视频唤出控制条：`HDStoryEntryView` 可见（树内相对坐标 [1404,798][1502,900]，加上窗口顶部 68px 状态栏偏移后屏幕中心约 1453,917），位于「倍速」与全屏按钮之间（`out/ui38_entry_icon.png`），右上角已无悬浮胶囊；
+  - 点击图标：日志 `enter story mode: bvid=BV1GJ411x7h7` → `lock portrait orientation (saved=3)` → `story layout: request native fullscreen ok=true` → `related loaded: size=38`；`coordinator_layout` 0,0-1600,2560 满屏、`appbar` GONE；`requestedOrientation=SCREEN_ORIENTATION_PORTRAIT`；截图确认左上角返回箭头+「竖屏模式」、底部「【官方 MV】Never Gonna Give You Up - Rick Astley」「索尼音乐中国 · 1.1亿播放」可见（`out/ui38_real_story.png`）；
+  - 上滑：`open next: BV1oK411q7mp title=『4K60p·Hi-Res』坂本龍一...` → `adopt next story activity ... stack=2` + `lock portrait orientation (saved=3)` + `related loaded: size=40`；
+  - 下滑：`restore orientation -> 3` → `swipe down -> previous (stack=1)`，回到入口视频；
+  - 返回键：`back pressed in story mode -> exit session` → `exit story mode` → `restore orientation -> 3`，顶层 `requestedOrientation` 恢复 `SCREEN_ORIENTATION_BEHIND`，`coordinator_layout` 0,0-1600,900 + `appbar` VISIBLE，控制条内「竖屏」图标重新出现（`out/ui38_real_exit.png`），logcat 无 `FATAL EXCEPTION`；
+- **已知边界**：竖屏模式依赖公开 `related` 接口提供片源队列，接口失败时上滑 Toast「加载推荐视频失败，请检查网络」；横屏 16:9 视频在竖屏内保持等比铺满宽度、上下黑边（未做居中裁切/背景模糊）；竖屏模式强制锁定竖屏，期间不受陀螺仪影响、无法横屏；入口仅在带 bvid/aid 的 UGC 视频详情页显示（番剧等页面按 `hasStorySource` 判断隐藏，未单独真机复测）；已在荣耀 HEY2-W09 真机与 Pixel 2 模拟器实测，其他机型未测。

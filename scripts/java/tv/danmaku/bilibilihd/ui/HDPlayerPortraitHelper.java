@@ -596,6 +596,10 @@ public final class HDPlayerPortraitHelper {
             if (coord == null || content == null) {
                 return;
             }
+            // hdUi38StoryMode: vertical story mode owns the whole portrait page (full-screen player).
+            if (portrait && HDStoryModeHelper.onApplyStory(activity, coord, content)) {
+                return;
+            }
             if (sActivity == null || sActivity.get() != activity) {
                 resetState();
                 sActivity = new WeakReference<Activity>(activity);
@@ -606,6 +610,7 @@ public final class HDPlayerPortraitHelper {
                 // hdUi18Fix: do not fight native fullscreen layout while in fullscreen.
                 if (isFullscreenMode(activity)) {
                     applyFullscreenLp(activity, coord, content);
+                    HDStoryModeHelper.setEntryVisible(activity, false); // hdUi38StoryMode
                     return;
                 }
                 if (sHeightDragging || HDVideoHeightDragHelper.isDragging()) {
@@ -629,8 +634,12 @@ public final class HDPlayerPortraitHelper {
                 if (!lpIsPortrait(coord, content)) {
                     applyPortraitLp(coord, content);
                 }
-            } else if (sEntered) {
-                exit(activity, coord, content);
+                HDStoryModeHelper.syncEntry(activity, coord); // hdUi38StoryMode
+            } else {
+                HDStoryModeHelper.setEntryVisible(activity, false); // hdUi38StoryMode
+                if (sEntered) {
+                    exit(activity, coord, content);
+                }
             }
         } catch (Throwable ignored) {
         }
@@ -1479,6 +1488,9 @@ public final class HDPlayerPortraitHelper {
                 if (a == null || a.isFinishing()) {
                     return;
                 }
+                if (HDStoryModeHelper.isStoryActivity(a)) { // hdUi38StoryMode
+                    return;
+                }
                 if (isFullscreenMode(a)) {
                     applyFullscreenLp(a, sCoordRef, sContentRef);
                     return;
@@ -1788,5 +1800,44 @@ public final class HDPlayerPortraitHelper {
             m.invoke(lp, Integer.valueOf(dir));
         } catch (Throwable ignored) {
         }
+    }
+
+    // ------------------------------------------------------------------ hdUi38StoryMode bridges
+
+    /** Story mode: hide the intro/comment panel and let the player fill the portrait screen. */
+    public static void hdStoryApplyLayout(Activity activity, View coord, View content) {
+        try {
+            if (activity == null || coord == null) {
+                return;
+            }
+            if (content != null && content.getVisibility() != View.GONE) {
+                content.setVisibility(View.GONE);
+            }
+            sLastFsLpApply = 0L; // force applyFullscreenLp past its 120ms throttle (called by 350ms ticker)
+            applyFullscreenLp(activity, coord, content);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** Leave story mode and restore the normal portrait split layout. */
+    public static void hdStoryRestorePortrait(Activity activity) {
+        try {
+            sLastInnerH = -1;
+            sLastFsLpApply = 0L;
+            apply(activity, true);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /** ConstraintLayout fill LayoutParams for story overlay / entry pill wrappers. */
+    public static ViewGroup.LayoutParams hdStoryFillLp() {
+        try {
+            Class<?> lpCls = Class.forName(CLS_LP);
+            Constructor<?> ctor = lpCls.getConstructor(int.class, int.class);
+            Object lp = ctor.newInstance(Integer.valueOf(ViewGroup.LayoutParams.MATCH_PARENT), Integer.valueOf(ViewGroup.LayoutParams.MATCH_PARENT));
+            return (ViewGroup.LayoutParams) lp;
+        } catch (Throwable ignored) {
+        }
+        return new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
     }
 }

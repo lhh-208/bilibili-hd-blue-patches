@@ -107,7 +107,16 @@ if [ -d "$JAVA_SRC" ] && [ -n "$(find "$JAVA_SRC" -name '*.java' -print -quit)" 
   done
   NEXT_DEX="classes$((MAX_DEX + 1)).dex"
   cp "$RBUILD/dex/classes.dex" "$RBUILD/dex/$NEXT_DEX"
-  (cd "$RBUILD/dex" && zip -q -j "$UNSIGNED" "$NEXT_DEX")
+  if command -v zip >/dev/null 2>&1; then
+    (cd "$RBUILD/dex" && zip -q -j "$UNSIGNED" "$NEXT_DEX")
+  else
+    "${PYTHON:-${PILLOW_PYTHON:-python3}}" - "$UNSIGNED" "$RBUILD/dex/$NEXT_DEX" "$NEXT_DEX" <<'PY'
+import sys, zipfile
+apk, dex, name = sys.argv[1:4]
+with zipfile.ZipFile(apk, 'a', compression=zipfile.ZIP_DEFLATED) as z:
+    z.write(dex, arcname=name)
+PY
+  fi
   echo "Injected extra Java dex: $NEXT_DEX"
 fi
 

@@ -83,9 +83,14 @@ if [ -z "$BT" ] && [ -n "$SDK_ROOT" ] && [ -d "$SDK_ROOT/build-tools" ]; then
   if [ -f "$SDK_ROOT/build-tools/36.1.0/d8" ]; then BT="$SDK_ROOT/build-tools/36.1.0"
   else BT="$(ls -d "$SDK_ROOT/build-tools/"*/ 2>/dev/null | sort -V | tail -1 || true)"; BT="${BT%/}"; fi
 fi
-if [ -z "$BT" ] || [ ! -f "$BT/d8" ] || [ ! -f "$BT/zipalign" ] || [ ! -f "$BT/apksigner" ]; then
+if [ -z "$BT" ]; then
   die "Android build-tools (d8/zipalign/apksigner) not found. Install via: sdkmanager \"build-tools;36.1.0\" \"platforms;android-36\" and set ANDROID_SDK_ROOT (current: ${SDK_ROOT:-unset})"
 fi
+for tool in d8 zipalign apksigner; do
+  if [ ! -f "$BT/$tool" ] && [ ! -f "$BT/$tool.bat" ] && [ ! -f "$BT/$tool.exe" ]; then
+    die "Android build-tools missing $tool in $BT. Install via: sdkmanager \"build-tools;36.1.0\" \"platforms;android-36\""
+  fi
+done
 HAS_JAR=0
 for cand in "$SDK_ROOT/platforms/android-36/android.jar" "$SDK_ROOT/platforms/android-35/android.jar" "$SDK_ROOT/platforms/android-"*/android.jar; do
   if [ -f "$cand" ]; then HAS_JAR=1; break; fi
@@ -147,6 +152,7 @@ echo "== [3/5] UI fixes ui3 .. ui9 =="
 for s in apply_ui3_fixes.py apply_ui4_fixes.py apply_ui5_fixes.py apply_ui6_fixes.py apply_ui7_fixes.py apply_ui8_fixes.py apply_ui9_fixes.py apply_ui10_fixes.py apply_ui11_fixes.py apply_ui12_fixes.py apply_ui13_fixes.py apply_ui14_fixes.py apply_ui15_fixes.py apply_ui16_fixes.py apply_ui17_fixes.py apply_ui18_fixes.py apply_ui19_fixes.py apply_ui20_fixes.py apply_ui21_fixes.py apply_ui22_fixes.py apply_ui24_fixes.py apply_ui25_fixes.py apply_ui26_fixes.py apply_ui27_fixes.py apply_ui28_fixes.py apply_ui29_fixes.py apply_ui30_fixes.py apply_ui31_fixes.py apply_ui32_fixes.py apply_ui33_fixes.py apply_ui34_fixes.py apply_ui35_quality_default.py apply_ui36_fixes.py apply_ui37_fixes.py apply_ui38_fixes.py; do
   "$PY" "scripts/$s"
 done
+"$PY" "scripts/apply_ui39_keyboard_shortcuts.py"
 
 fi
 # Incremental idempotent ui16/ui17 follow-up patches (also run on already-patched trees)
@@ -180,8 +186,10 @@ fi
 "$PY" scripts/apply_ui36_fixes.py
 "$PY" scripts/apply_ui37_fixes.py
 "$PY" scripts/apply_ui38_fixes.py
+"$PY" scripts/apply_ui39_keyboard_shortcuts.py
+"$PY" scripts/apply_ui39_mid_split.py
 if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
-  echo "== [4/5] Workspace marker verification (65 checks) =="
+  echo "== [4/5] Workspace marker verification (71 checks) =="
   T="work/apktool-out"; FAIL=0
   need() {
     if [ ! -f "$T/$2" ]; then echo "  MISS file missing: $1 ($2)" >&2; FAIL=1; return 0; fi
@@ -227,6 +235,12 @@ if [ "${SKIP_CHECK:-0}" != "1" ] || [ "$IS_FULLY_PATCHED" = "1" ]; then
   if grep -qF "hdUi24OrientSync" "scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java" 2>/dev/null && grep -qF "isInOrientationTransition" "scripts/java/tv/danmaku/bilibilihd/ui/HDResponsiveUi.java"; then echo "  ok   21k orientation state sync guard (ui24)"; else echo "  MISS 21k orientation sync (ui24)" >&2; FAIL=1; fi
   if grep -qF "hdUi26RevertAnim" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java" 2>/dev/null && grep -qF "slop = 32f * density" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java" && ! grep -qF "hdUi25FollowDrag" "scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java"; then echo "  ok   21l initial 32dp panel swipe restored (ui26 revert)"; else echo "  MISS 21l initial panel swipe (ui26 revert)" >&2; FAIL=1; fi
   if grep -qF "hdUi26RevertAnim" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" 2>/dev/null && ! grep -qF "interceptFullscreenClick" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java" && ! grep -qF "restorePanelLayoutAfterFullscreen" "scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java"; then echo "  ok   21m initial panel swipe flow restored (ui26 revert)"; else echo "  MISS 21m initial panel swipe flow (ui26 revert)" >&2; FAIL=1; fi
+  need "39a keyboard shortcuts detail hook (ui39)" "smali_classes9/com/bilibili/ship/theseus/hd/detail/HDUnitedBizDetailsActivity.smali" "HDKeyboardShortcutHelper;->dispatchKeyEvent"
+  need "39b keyboard shortcuts bangumi hook (ui39)" "smali_classes25/com/bilibili/bangumi/ui/page/detail/BangumiDetailActivityV3.smali" "HDKeyboardShortcutHelper;->dispatchKeyEvent"
+  need "39c keyboard shortcuts playlist hook (ui39)" "smali_classes9/com/bilibili/ship/theseus/playlist/HDUnitedPlaylistActivity.smali" "HDKeyboardShortcutHelper;->dispatchKeyEvent"
+  if grep -qF "hdUi39Keys" scripts/java/tv/danmaku/bilibilihd/ui/HDKeyboardShortcutHelper.java; then echo "  ok   39d keyboard helper java (ui39)"; else echo "  MISS 39d keyboard helper java (ui39)" >&2; FAIL=1; fi
+  if grep -qF "hdUi39MidSplit" scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java; then echo "  ok   39e mid-split swipe helper java (ui39)"; else echo "  MISS 39e mid-split swipe helper java (ui39)" >&2; FAIL=1; fi
+  if grep -qF "HDKeyboardShortcutHelper.seekBy" scripts/java/tv/danmaku/bilibilihd/ui/HDIntroSwipeHelper.java; then echo "  ok   39f mid-split rewind calls seekBy (ui39)"; else echo "  MISS 39f mid-split rewind calls seekBy (ui39)" >&2; FAIL=1; fi
   HEX="$(od -An -tx1 -j 36256 -N 8 "$T/lib/arm64-v8a/libbili.so" | tr -d ' \n')"
   if [ "$HEX" = "00008052c0035fd6" ]; then echo "  ok   22 libbili.so anti-exit bytes"; else echo "  MISS 22 libbili.so bytes (got ${HEX})" >&2; FAIL=1; fi
   for d in orig_ui2_backup orig_ui3_backup; do

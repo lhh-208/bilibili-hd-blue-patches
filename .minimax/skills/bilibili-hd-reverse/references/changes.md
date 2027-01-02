@@ -319,4 +319,15 @@
   - 进入原生全屏：半屏控件移除、仅原生全屏控制条控件存在（无重复）；退出原生全屏回到横屏半屏：半屏控件恢复一个且文本同步为 1080P；
   - 旋转竖屏：控件移除；转回横屏：控件恢复；
   - 退出播放页回首页、进程存活、crash buffer 为空。
+## ui37（2027-01-02 下午）：搜索结果页恢复「专栏」页签（apply_ui37_fixes.py + HDSearchColumnTabHelper）
+- **现象**：搜索任意关键词后结果页顶部只有 综合/番剧/直播/用户/影视，缺少「专栏」入口（横屏、竖屏均无），无法刷专栏搜索结果。
+- **根因**：`/x/v2/search` 返回的 `data.nav` 中没有 type=6（PageTypes.PAGE_COLUME）项；`BiliMainSearchResultFragment.to(SearchResultAll, Z)` 直接按 nav 构建 PagerSlidingTabStrip 和页面列表，nav 缺项就不显示专栏页签。客户端原生专栏搜索链路完整（PAGE_COLUME=6、`bilibili://search-result/column` 路由到 `SearchResultColumnFragment`、`column/api/search/a->b` 独立请求）。
+- **修复**：
+  - 新增 `scripts/java/tv/danmaku/bilibilihd/ui/HDSearchColumnTabHelper.java`（反射，编译进 classes25.dex，标记 hdUi37SearchColumnTab）：遍历 `result.nav`，已有 type=6 则不处理（幂等）；否则创建 `SearchResultAll$NavInfo`（name 取字符串资源 `search_result_tag_artical`=专栏，type=6，total/pages/show_more=0）追加到 nav 末尾。
+  - `apply_ui37_fixes.py`（幂等，备份 work/orig_ui37_backup/）在 `BiliMainSearchResultFragment.to()` 进入后（`:cond_0` 后）插入 `invoke-static {p0, p1}, Ltv/danmaku/bilibilihd/ui/HDSearchColumnTabHelper;->ensureColumnTab(Ljava/lang/Object;Ljava/lang/Object;)V`（marker hdUi37SearchColumnTab）；接入 reproduce_all.sh（主循环 + 尾部无条件执行），新增 marker 43（marker 总数 64）。
+- **真机验证**（荣耀 HEY2-W09 A3FEUN3C22G00382；APK MD5 182b1ace5b6c609e2753ab8276cc8485，134,785,317 字节，v1/v2/v3 验签 true，64 项 markers 全过）：
+  - 搜索 iphone/ipad：页签为 综合 / 番剧 / 直播(99+) / 用户(99+) / 影视 / 专栏（日志 `[ui37] added column tab (type=6) to search nav, size=5`）；
+  - 点击「专栏」：加载原生专栏结果列表（排序/分类菜单 + 专栏卡片：标题、作者、浏览/点赞/评论数），如 iphone 显示「这可能是史上最便宜的iPhone！」等、ipad 显示「100张不能做过的【ipad/平板】高清壁纸」等；
+  - 重新搜索其他关键词仍带专栏页签；旋转竖屏页签同样存在；crash buffer 为空。
+
 

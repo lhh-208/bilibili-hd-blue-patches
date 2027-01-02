@@ -35,7 +35,7 @@
 
 ```
 ├── scripts/                        # 一键复现入口与全部补丁脚本（可直接在任意电脑上运行）
-│   ├── reproduce_all.sh            # ★ 一键：预检环境 → 解码 → 改色/补丁 → 60 项标记校验 → 打包签名
+│   ├── reproduce_all.sh            # ★ 一键：预检环境 → 解码 → 改色/补丁 → 62 项标记校验 → 打包签名
 │   ├── fetch_apktool.sh            # 从 apktool 官方 GitHub Release 下载 apktool_3.0.3.jar
 │   ├── build_apk.sh                # 回编译 + javac/d8 编译 Java helper 并注入 classes25.dex + zipalign + apksigner
 │   ├── verify_apk.sh               # 只读验收：签名、25 个 dex、包名/版本号

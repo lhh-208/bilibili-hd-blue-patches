@@ -303,3 +303,26 @@
   - `All markers OK`（60 项全过）；
   - 打包/对齐/签名成功：`Verified using v1/v2/v3: true`，注入 `classes25.dex`，产物 134,777,125 字节（MD5 每次构建不同）；
   - 仓库脚本不再依赖 APK 变体或旧解码树。
+
+## ui34（2027-01-02 上午）：追番页竖屏点视频闪退（apply_ui34_fixes.py）
+- **现象**：荣耀 HEY2-W09 平板竖屏（1600x2560）进入「追番」tab，点 OGV 视频卡片必闪退（真机 crash buffer 反复出现 java.lang.IllegalArgumentException: Can't represent a size of 2147483578 in Constraints，栈顶 OGVHeadlineTitleKt.k）。
+- **根因**：scripts/java/tv/danmaku/bilibilihd/ui/HDPlayerPortraitHelper.java 的 buildSlots() 用 LinearLayout.LayoutParams(0, MATCH_PARENT, 0.5f)（宽 0 + weight）做左右两栏。LinearLayout 首轮测量会给带 weight 的子 View 传 UNSPECIFIED 宽度，栏内 RecyclerView 无界测量，OGV 简介 Compose 标题拿到 Constraints.fixedWidth(maxWidth - 69) = 2147483578 抛异常。
+- **修复**：apply_ui34_fixes.py（幂等，备份 work/orig_ui34_backup/）把左右两栏改成固定像素宽（slotTotal = content.getWidth() 或屏宽，slotHalf = (slotTotal - 2) / 2、slotRest = slotTotal - 2 - slotHalf，分隔线 2px），并用 addOnLayoutChangeListener 在宽度变化时重算两栏 LP；接入 reproduce_all.sh（主循环 + 尾部无条件执行），新增 marker 40（检查 hdUi34NoWeightMeasure + slotHalf + 旧 weight 写法已消失），marker 总数 61。
+- **验证**（真机竖屏）：安装后进「追番」tab 点《名侦探柯南》卡片，正常打开 HDUnitedBizDetailsActivity（上视频 / 左简介选剧 / 右评论），crash buffer 为空；竖屏 UGC 视频正常。
+
+## ui35（2027-01-02 中午）：新开视频按上次选择的清晰度起播（apply_ui35_quality_default.py + HDQualityPreference）
+- **现象**：在横屏全屏画质菜单里选「4K 超高清」后，新建视频仍然以 720P 起播（解码器 VENUS_NV12_UBWC 1280x720），而且 30~40 秒也不升级，体感一直是糊的；只有进入横屏全屏时才会跳到 4K（3840x2160）。半屏/竖屏没有清晰度入口是官方原生行为，本补丁不改动播放器 UI。
+- **根因（运行时探针实测，探针已从最终包移除）**：
+  - 画质策略走 Theseus 统一播放器的 V1 分支（探针 branch=K）。初始清晰度 = min( QualityStrategyProvider.f(BiliAccounts), 条目 runningQuality )：
+    - f() 只读云控 player.unite_login_qn，读不到就回退到写死的 Q720P（探针 F=64），完全不看用户选的清晰度；
+    - 条目 runningQuality 来自 playview 回复的 auto_qn_ctl（半屏场景的服务端建议值，探针 item=32/64），于是初始清晰度被压到 480P/720P（探针 init=32/64）。
+  - 用户在播放器里选的清晰度其实已经落地：本地 pref_player_mediaSource_quality_wifi_key=120、自动清晰度开关已关（探针 isAuto=false）、playview 请求带的 qn 就是 120（探针 defaultQ=120）、原生 ABR 也记住了 120（探针 startQn=120）。也就是说服务器和请求都按 4K 走，是客户端策略层自己把初始清晰度压回 720P。
+  - 进入横屏全屏时另一条链路（TheseusPlayerQualityService 的全屏分支）会显式切档到保存的清晰度，所以表现为「一进全屏就 4K」。
+- **修复**：
+  - `scripts/java/tv/danmaku/bilibilihd/ui/HDQualityPreference.java`（新 helper，编译进 classes25.dex）：用反射读 PlayerSettingHelper 的 isQualityAutoSwitch()/getSettingsQuality()，返回用户明确选择过的清晰度（没有选择或处于自动模式时返回 0）。
+  - `apply_ui35_quality_default.py`（幂等，备份 work/orig_ui35_backup/）改 smali_classes10/com/bilibili/ship/theseus/united/player/QualityStrategyProvider.smali：
+    - f(BiliAccounts)I：用户明确选过清晰度时（自动清晰度已关）返回该清晰度，替代云控回退值；
+    - k(...)：初始清晰度不再被条目 runningQuality（服务端半屏建议值）二次压低（marker hdUi35InitialQn，走 HDQualityPreference.applyInitialCap）。
+  - marker hdUi35RememberQn / hdUi35InitialQn，接入 reproduce_all.sh，新增 marker 41（marker 总数 62）。
+- **验证**（真机 荣耀 HEY2-W09，APK MD5 见交付记录）：选择 4K 后冷启动 app 开新视频，探针显示 F=120、init=120（策略层初始清晰度已是 4K）；解码器首帧 1280x720，约 5~6 秒后切到 3840x2160 并稳定保持（码率 4~12 Mbps）。竖屏（1600x2560）同样生效：首帧 1280x720 → 5.7 秒后 3840x2160。修复前该视频 30 秒以上仍停在 1280x720。
+- **已知限制**：首帧仍是 dash 的基础码率（720P），播放器是先起播基础流再切到目标流（这是 dash 播放器的行为，非本补丁引入）；半屏/竖屏依旧没有画质入口，需要切档仍要进横屏全屏。
